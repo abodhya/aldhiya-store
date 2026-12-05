@@ -744,6 +744,62 @@
       font-size: 12px;
       font-weight: 800;
     }
+  
+    /* نظام طرق الدفع والحسابات */
+    .pay-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 7px;
+      margin-bottom: 8px;
+    }
+    .pay-opt {
+      padding: 9px 8px;
+      border-radius: 12px;
+      background: var(--card-2);
+      border: 1.5px solid var(--border-soft);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 800;
+      text-align: center;
+      cursor: pointer;
+      transition: .18s ease;
+      line-height: 1.35;
+    }
+    .pay-opt.active {
+      border-color: var(--gold);
+      background: linear-gradient(135deg, rgba(251, 191, 36, 0.18), rgba(16, 185, 129, 0.12));
+      color: var(--gold);
+      box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.3);
+    }
+    .pay-details-box {
+      padding: 11px;
+      border-radius: 13px;
+      background: var(--card-2);
+      border: 1px dashed var(--gold);
+      margin-top: 6px;
+    }
+    .pay-copy-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 10px;
+      background: rgba(0, 0, 0, 0.22);
+      border: 1px solid var(--border-soft);
+    }
+    .pay-admin-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 10px;
+      border-radius: 12px;
+      background: var(--card-2);
+      border: 1px solid var(--border-soft);
+      margin-bottom: 7px;
+    }
   </style>
 </head>
 <body>
@@ -840,7 +896,26 @@
         <textarea class="textarea" id="custNoteInput" rows="2" placeholder="أي تفاصيل حول التوصيل أو اللون..."></textarea>
 
         <div style="display:grid;gap:8px;margin-top:12px;">
-          <button type="button" class="btn btn-gold btn-full" id="confirmOrderBtn">✅ تأكيد الطلب وإصدار الفاتورة الرسمية</button>
+          
+        <div id="paymentMethodWrap" style="margin-top:10px;margin-bottom:10px;">
+          <label class="field-lbl">💳 اختر طريقة الدفع</label>
+          <div class="pay-grid" id="payMethodsGrid"></div>
+          <div class="pay-details-box" id="payDetailsBox" style="display:none;">
+            <div id="payAccTitle" style="font-weight:900;color:var(--gold);margin-bottom:3px;font-size:12.5px;"></div>
+            <div id="payAccHolder" style="font-size:12px;color:var(--text);margin-bottom:6px;font-weight:700;"></div>
+            <div class="pay-copy-row" id="payCopyRow">
+              <span id="payAccNumber" dir="ltr" style="font-family:monospace;font-size:13.5px;font-weight:900;letter-spacing:.4px;word-break:break-all;"></span>
+              <button type="button" class="btn btn-sm btn-gold" id="copyPayAccBtn" style="white-space:nowrap;">📋 نسخ</button>
+            </div>
+            <div id="payAccNote" style="font-size:11px;color:var(--muted);margin-top:6px;line-height:1.45;"></div>
+            <div id="payRefWrap">
+              <label class="field-lbl" style="margin-top:8px;">🧾 رقم الحوالة / السند (اختياري أو أرسل الصورة بالواتساب)</label>
+              <input type="text" class="input phone-input" id="custPayRefInput" placeholder="مثال: رقم السند أو اسم المحوّل">
+            </div>
+          </div>
+        </div>
+
+        <button type="button" class="btn btn-gold btn-full" id="confirmOrderBtn">✅ تأكيد الطلب وإصدار الفاتورة الرسمية</button>
         </div>
       </div>
     </section>
@@ -945,6 +1020,256 @@
     var AFF_SESSION_KEY = "aldhiya_aff_session_v1";
     var CUST_PROFILE_KEY = "aldhiya_cust_profile_v1";
     var THEME_KEY = "aldhiya_theme_v1";
+    var selectedPayId = "cod";
+
+    function getPaymentMethods() {
+      var list = state.settings && Array.isArray(state.settings.paymentMethods) ? state.settings.paymentMethods : [];
+      return list.length ? list : DEFAULT_DATA.settings.paymentMethods;
+    }
+
+    function getActivePaymentMethods() {
+      var all = getPaymentMethods();
+      var act = all.filter(function (m) { return m && m.active !== false; });
+      return act.length ? act : all;
+    }
+
+    function getSelectedPaymentMethod() {
+      var act = getActivePaymentMethods();
+      var found = act.find(function (m) { return m.id === selectedPayId; });
+      if (!found) {
+        found = act[0];
+        if (found) selectedPayId = found.id;
+      }
+      return found || { id: "cod", name: "الدفع عند الاستلام (كاش)", type: "cod", holder: "", account: "", note: "" };
+    }
+
+    function copyTextSafe(val, okMsg) {
+      if (!val) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(val).then(function () {
+          showToast(okMsg || "📋 تم النسخ");
+        }).catch(function () { fallbackCopyText(val, okMsg); });
+      } else {
+        fallbackCopyText(val, okMsg);
+      }
+    }
+
+    function fallbackCopyText(val, okMsg) {
+      try {
+        var ta = document.createElement("textarea");
+        ta.value = val;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+        showToast(okMsg || "📋 تم النسخ");
+      } catch (e) {
+        showToast("⚠️ انسخ الرقم يدوياً");
+      }
+    }
+
+    function updatePaymentDetailsBox() {
+      var pm = getSelectedPaymentMethod();
+      var box = document.getElementById("payDetailsBox");
+      if (!box || !pm) return;
+      box.style.display = "block";
+      document.getElementById("payAccTitle").textContent = (pm.type === "cod" ? "💵 " : "🏦 ") + pm.name;
+      var hEl = document.getElementById("payAccHolder");
+      var cRow = document.getElementById("payCopyRow");
+      var nEl = document.getElementById("payAccNote");
+      var rWrap = document.getElementById("payRefWrap");
+
+      if (pm.type === "cod") {
+        hEl.style.display = "none";
+        cRow.style.display = "none";
+        rWrap.style.display = "none";
+      } else {
+        hEl.style.display = pm.holder ? "block" : "none";
+        hEl.textContent = pm.holder ? ("👤 باسم: " + pm.holder) : "";
+        cRow.style.display = pm.account ? "flex" : "none";
+        document.getElementById("payAccNumber").textContent = pm.account || "";
+        rWrap.style.display = "block";
+      }
+      nEl.style.display = pm.note ? "block" : "none";
+      nEl.textContent = pm.note || "";
+    }
+
+    function renderPaymentSelector() {
+      var grid = document.getElementById("payMethodsGrid");
+      if (!grid) return;
+      var act = getActivePaymentMethods();
+      var cur = getSelectedPaymentMethod();
+      grid.innerHTML = act.map(function (m) {
+        var ic = m.type === "cod" ? "💵" : "🏦";
+        var cls = (cur && cur.id === m.id) ? "pay-opt active" : "pay-opt";
+        return '<button type="button" class="' + cls + '" data-payid="' + esc(m.id) + '">' + ic + ' ' + esc(m.name) + '</button>';
+      }).join("");
+      grid.querySelectorAll("[data-payid]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          selectedPayId = this.getAttribute("data-payid");
+          renderPaymentSelector();
+        });
+      });
+      updatePaymentDetailsBox();
+    }
+
+    function buildAdminPaymentCardHtml() {
+      var list = getPaymentMethods();
+      return (
+        '<div class="card" id="adminPayCard">' +
+          '<div class="card-hdr"><span>💳 إدارة طرق الدفع والحسابات</span></div>' +
+          '<p style="margin:0 0 9px 0;font-size:12px;color:var(--muted);line-height:1.5;">عدّل أرقام حساباتك البنكية والمحافظ أو أضف طريقة دفع جديدة؛ تظهر فوراً للعملاء في السلة مع زر نسخ سريع.</p>' +
+          '<div id="adminPayList">' +
+            list.map(function (m, idx) {
+              var stBadge = m.active !== false
+                ? '<span class="status-pill st-delivered">مفعّل</span>'
+                : '<span class="status-pill st-cancelled">مخفي</span>';
+              return (
+                '<div class="pay-admin-row">' +
+                  '<div style="min-width:0;flex:1;">' +
+                    '<div style="font-weight:900;font-size:12.5px;">' + (m.type === "cod" ? "💵 " : "🏦 ") + esc(m.name) + ' ' + stBadge + '</div>' +
+                    (m.type !== "cod" ? '<div style="font-size:11px;color:var(--muted);margin-top:2px;">' + esc(m.holder || "") + (m.account ? (' • <b dir="ltr" style="color:var(--gold);">' + esc(m.account) + '</b>') : '') + '</div>' : '') +
+                  '</div>' +
+                  '<div style="display:flex;gap:4px;flex-shrink:0;">' +
+                    '<button type="button" class="btn btn-sm btn-outline" data-editpay="' + idx + '">✏️</button>' +
+                    '<button type="button" class="btn btn-sm btn-outline" data-togpay="' + idx + '">' + (m.active !== false ? '👁️' : '🚫') + '</button>' +
+                    '<button type="button" class="btn btn-sm btn-danger" data-delpay="' + idx + '">🗑️</button>' +
+                  '</div>' +
+                '</div>'
+              );
+            }).join("") +
+          '</div>' +
+          '<input type="hidden" id="editPayIdx" value="-1">' +
+          '<div class="row-2" style="margin-top:9px;">' +
+            '<div><label class="field-lbl">اسم البنك / المحفظة / الطريقة</label><input class="input" id="payNameIn" placeholder="مثال: بنك الكريمي"></div>' +
+            '<div><label class="field-lbl">النوع</label><select class="select" id="payTypeIn"><option value="transfer">تحويل بنكي / محفظة</option><option value="cod">الدفع عند الاستلام (كاش)</option></select></div>' +
+          '</div>' +
+          '<div class="row-2">' +
+            '<div><label class="field-lbl">اسم صاحب الحساب</label><input class="input" id="payHolderIn" placeholder="مثال: محمد كرامة / متجر الضياء"></div>' +
+            '<div><label class="field-lbl">رقم الحساب / المحفظة</label><input class="input phone-input" id="payAccIn" placeholder="رقم الحساب"></div>' +
+          '</div>' +
+          '<label class="field-lbl">ملاحظة تظهر للعميل (اختياري)</label>' +
+          '<input class="input" id="payNoteIn" placeholder="مثال: أرسل صورة السند عبر واتساب لتأكيد الطلب">' +
+          '<div style="display:flex;gap:7px;margin-top:9px;">' +
+            '<button type="button" class="btn btn-gold btn-sm" id="savePayMethodBtn" style="flex:1;">➕ إضافة / حفظ ومزامنة</button>' +
+            '<button type="button" class="btn btn-outline btn-sm" id="cancelEditPayBtn" style="display:none;">إلغاء</button>' +
+          '</div>' +
+        '</div>'
+      );
+    }
+
+    function bindAdminPaymentCard() {
+      var card = document.getElementById("adminPayCard");
+      if (!card) return;
+      var saveBtn = document.getElementById("savePayMethodBtn");
+      var cancelBtn = document.getElementById("cancelEditPayBtn");
+      var idxInput = document.getElementById("editPayIdx");
+
+      function resetPayForm() {
+        idxInput.value = "-1";
+        document.getElementById("payNameIn").value = "";
+        document.getElementById("payTypeIn").value = "transfer";
+        document.getElementById("payHolderIn").value = "";
+        document.getElementById("payAccIn").value = "";
+        document.getElementById("payNoteIn").value = "";
+        saveBtn.textContent = "➕ إضافة / حفظ ومزامنة";
+        cancelBtn.style.display = "none";
+      }
+
+      cancelBtn.addEventListener("click", resetPayForm);
+
+      saveBtn.addEventListener("click", function () {
+        var name = (document.getElementById("payNameIn").value || "").trim();
+        var type = document.getElementById("payTypeIn").value || "transfer";
+        var holder = (document.getElementById("payHolderIn").value || "").trim();
+        var account = (document.getElementById("payAccIn").value || "").trim();
+        var note = (document.getElementById("payNoteIn").value || "").trim();
+        if (!name) return showToast("⚠️ أدخل اسم طريقة الدفع");
+        if (type === "transfer" && !account) return showToast("⚠️ أدخل رقم الحساب أو المحفظة");
+
+        if (!Array.isArray(state.settings.paymentMethods)) {
+          state.settings.paymentMethods = JSON.parse(JSON.stringify(DEFAULT_DATA.settings.paymentMethods));
+        }
+        var editIdx = parseInt(idxInput.value, 10);
+        if (editIdx >= 0 && state.settings.paymentMethods[editIdx]) {
+          var prev = state.settings.paymentMethods[editIdx];
+          state.settings.paymentMethods[editIdx] = {
+            id: prev.id,
+            name: name,
+            type: type,
+            holder: holder,
+            account: account,
+            note: note,
+            active: prev.active !== false
+          };
+          showToast("✅ تم تحديث طريقة الدفع ومزامنتها");
+        } else {
+          state.settings.paymentMethods.push({
+            id: "pay_" + Date.now().toString(36),
+            name: name,
+            type: type,
+            holder: holder,
+            account: account,
+            note: note,
+            active: true
+          });
+          showToast("✅ تمت إضافة طريقة الدفع ومزامنتها");
+        }
+        saveStoreData(true);
+        renderCart();
+        renderAdminPanel();
+      });
+
+      card.querySelectorAll("[data-editpay]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var i = parseInt(this.getAttribute("data-editpay"), 10);
+          var m = getPaymentMethods()[i];
+          if (!m) return;
+          idxInput.value = String(i);
+          document.getElementById("payNameIn").value = m.name || "";
+          document.getElementById("payTypeIn").value = m.type || "transfer";
+          document.getElementById("payHolderIn").value = m.holder || "";
+          document.getElementById("payAccIn").value = m.account || "";
+          document.getElementById("payNoteIn").value = m.note || "";
+          saveBtn.textContent = "💾 حفظ التعديل ومزامنته";
+          cancelBtn.style.display = "inline-flex";
+          document.getElementById("payNameIn").focus();
+        });
+      });
+
+      card.querySelectorAll("[data-togpay]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var i = parseInt(this.getAttribute("data-togpay"), 10);
+          var list = getPaymentMethods().slice();
+          if (!list[i]) return;
+          var willHide = list[i].active !== false;
+          var activeCnt = list.filter(function (x) { return x.active !== false; }).length;
+          if (willHide && activeCnt <= 1) return showToast("⚠️ يجب بقاء طريقة دفع واحدة مفعّلة على الأقل");
+          list[i].active = !willHide;
+          state.settings.paymentMethods = list;
+          saveStoreData(true);
+          renderCart();
+          renderAdminPanel();
+          showToast(willHide ? "🚫 تم إخفاء الطريقة" : "✅ تم تفعيل الطريقة");
+        });
+      });
+
+      card.querySelectorAll("[data-delpay]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var i = parseInt(this.getAttribute("data-delpay"), 10);
+          var list = getPaymentMethods().slice();
+          if (list.length <= 1) return showToast("⚠️ يجب بقاء طريقة دفع واحدة على الأقل");
+          list.splice(i, 1);
+          state.settings.paymentMethods = list;
+          saveStoreData(true);
+          renderCart();
+          renderAdminPanel();
+          showToast("🗑️ تم حذف طريقة الدفع");
+        });
+      });
+    }
     var ADMIN_DEV_KEY = "aldhiya_is_admin_device_v1";
     var ALERT_SOUND_KEY = "aldhiya_alert_sound_v1";
     var knownOrderIds = {};
@@ -962,6 +1287,12 @@
         couponCode: "DHIYA10",
         couponPct: 10,
         firebaseUrl: "https://aldhiya-store-default-rtdb.firebaseio.com",
+        paymentMethods: [
+          { id: "cod", name: "الدفع عند الاستلام (كاش)", type: "cod", holder: "", account: "", note: "ادفع نقداً للمندوب عند استلام طلبك.", active: true },
+          { id: "kuraimi", name: "بنك الكريمي الإسلامي", type: "transfer", holder: "متجر الضياء", account: "عدّل رقم الحساب من الإدارة", note: "حوّل المبلغ وأدخل رقم السند أو أرسل صورته عبر واتساب.", active: true },
+          { id: "omqi", name: "شركة العمقي للصرافة", type: "transfer", holder: "متجر الضياء", account: "عدّل رقم الحساب من الإدارة", note: "حوّل المبلغ وأرفق رقم السند أو صورته لتأكيد الطلب فوراً.", active: true },
+          { id: "wallet", name: "محفظة إلكترونية (جيب / جوالي)", type: "transfer", holder: "متجر الضياء", account: "771458609", note: "تحويل فوري عبر المحفظة، ثم أرسل لقطة الإيصال عبر واتساب.", active: true }
+        ],
         freeShipOver: 0,
         deliveryZones: [
           { name: "استلام مباشر من المحل", fee: 0 },
@@ -1077,6 +1408,9 @@
         saved.settings.deliveryZones = JSON.parse(JSON.stringify(DEFAULT_DATA.settings.deliveryZones));
       }
       if (typeof saved.settings.freeShipOver !== "number") saved.settings.freeShipOver = 0;
+      if (!Array.isArray(saved.settings.paymentMethods) || !saved.settings.paymentMethods.length) {
+        saved.settings.paymentMethods = JSON.parse(JSON.stringify(DEFAULT_DATA.settings.paymentMethods));
+      }
       return saved;
     }
     function saveStoreData(syncCloud) {
@@ -1252,6 +1586,9 @@
         if (remote && remote.settings && Array.isArray(remote.products)) {
           var fbUrlKeep = state.settings.firebaseUrl;
           state.settings = Object.assign({}, state.settings, remote.settings, { firebaseUrl: remote.settings.firebaseUrl || fbUrlKeep });
+          if (!Array.isArray(state.settings.paymentMethods) || !state.settings.paymentMethods.length) {
+            state.settings.paymentMethods = JSON.parse(JSON.stringify(DEFAULT_DATA.settings.paymentMethods));
+          }
           if (!Array.isArray(state.settings.deliveryZones) || !state.settings.deliveryZones.length) {
             state.settings.deliveryZones = JSON.parse(JSON.stringify(DEFAULT_DATA.settings.deliveryZones));
           }
@@ -1597,6 +1934,7 @@
         return;
       }
       coCard.style.display = "block";
+      renderPaymentSelector();
       host.innerHTML = c.items.map(function (it) {
         return (
           '<div class="cart-item">' +
@@ -1652,6 +1990,11 @@
       }
     });
 
+    document.getElementById("copyPayAccBtn").addEventListener("click", function () {
+      var pm = getSelectedPaymentMethod();
+      if (pm && pm.account) copyTextSafe(pm.account, "📋 تم نسخ رقم الحساب: " + pm.account);
+    });
+
     document.getElementById("confirmOrderBtn").addEventListener("click", function () {
       var c = getCartDetailed();
       if (!c.items.length) return showToast("⚠️ السلة فارغة");
@@ -1665,6 +2008,9 @@
       var mk = getActiveRef();
       var now = new Date();
       var fullAddress = c.deliveryCity + (addr ? (" — " + addr) : "");
+      var __pm = getSelectedPaymentMethod();
+      var __payRefEl = document.getElementById("custPayRefInput");
+      var __payRef = (__pm && __pm.type !== "cod" && __payRefEl) ? (__payRefEl.value || "").trim() : "";
       var order = {
         id: "DH-" + String(Date.now()).slice(-6),
         ts: Date.now(),
@@ -1682,6 +2028,9 @@
         refCode: mk ? mk.code : "",
         refName: mk ? mk.name : "",
         commission: mk ? c.totalComm : 0,
+        paymentMethod: __pm ? __pm.name : "الدفع عند الاستلام",
+        paymentType: __pm ? __pm.type : "cod",
+        paymentRef: __payRef,
         status: "new"
       };
 
@@ -1698,6 +2047,7 @@
       renderCart();
       renderShop();
       showToast("✅ تم اعتماد طلبك (" + order.id + ")");
+      if (document.getElementById("custPayRefInput")) document.getElementById("custPayRefInput").value = "";
       openOrderInvoiceModal(order);
     });
 
@@ -1870,7 +2220,7 @@
     function openOrderInvoiceModal(o) {
       var W = 900;
       var rowH = 54;
-      var H = 620 + o.items.length * rowH;
+      var H = 658 + o.items.length * rowH;
       var cv = document.createElement("canvas");
       cv.width = W; cv.height = H;
       var ctx = cv.getContext("2d");
@@ -1954,6 +2304,12 @@
       var delivTxt = (Number(o.deliveryFee) > 0) ? (fmtNum(o.deliveryFee) + " " + curSym()) : "مجاني";
       ctx.fillText("المجموع الفرعي: " + fmtNum(o.subtotal || o.total) + " " + curSym() + "   |   التوصيل (" + (o.deliveryCity || "عام") + "): " + delivTxt, W / 2, y + 6);
       y += 24;
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#1e293b";
+      ctx.font = "bold 18px " + fnt;
+      var payInvTxt = "طريقة الدفع: " + (o.paymentMethod || "الدفع عند الاستلام") + (o.paymentRef ? ("  |  رقم السند: " + o.paymentRef) : "");
+      ctx.fillText(payInvTxt, W / 2, y + 6);
+      y += 28;
       drawRoundRect(ctx, 40, y, W - 80, 74, 14);
       ctx.fillStyle = "#ecfdf5";
       ctx.fill();
@@ -1981,6 +2337,8 @@
         o.items.map(function (it, i) { return (i + 1) + ") " + it.name + " × " + it.qty + " = *" + fmtNum(it.lineTotal) + " " + curSym() + "*"; }).join("\n") +
         "\n━━━━━━━━━━━━━━━\n" +
         (o.deliveryCity ? ("🚚 التوصيل (" + o.deliveryCity + "): *" + (Number(o.deliveryFee) > 0 ? (fmtNum(o.deliveryFee) + " " + curSym()) : "مجاني") + "*\n") : "") +
+        (o.paymentMethod ? ("💳 طريقة الدفع: *" + o.paymentMethod + "*\n") : "") +
+        (o.paymentRef ? ("🧾 رقم السند/الحوالة: *" + o.paymentRef + "*\n") : "") +
         "💵 الإجمالي النهائي: *" + fmtNum(o.total) + " " + curSym() + "*" +
         (o.note ? ("\n📝 ملاحظات: " + o.note) : "");
 
@@ -2228,7 +2586,7 @@
               '<button type="button" class="btn btn-outline btn-sm" id="exportBackupBtn">⬇️ نسخ احتياطي JSON</button>' +
               '<button type="button" class="btn btn-outline btn-sm" id="lockAdminBtn">🔒 قفل الإدارة</button>' +
             '</div>' +
-          '</div>' +
+          '</div>' + buildAdminPaymentCardHtml() +
           '<div class="card">' +
             '<div class="card-hdr"><span>🔔 تنبيهات الطلبات الفورية (لهذا الجهاز)</span><span class="status-pill st-delivered" id="liveWatchStat">مفعّل</span></div>' +
             '<p style="margin:0 0 9px 0;font-size:12px;color:var(--muted);line-height:1.55;">يفحص التطبيق الطلبات الجديدة تلقائياً كل 15 ثانية ويصدر صوت تنبيه وإشعاراً فورياً فور وصول أي طلب.</p>' +
@@ -2294,6 +2652,7 @@
           document.getElementById("adminPanelBox").style.display = "none";
           document.getElementById("adminLockBox").style.display = "block";
         });
+        bindAdminPaymentCard();
         document.getElementById("enableNotifTestBtn").addEventListener("click", function () {
           unlockAudioCtx();
           playOrderAlertSound();
@@ -2466,7 +2825,7 @@
                   '<div style="font-size:12px;margin-bottom:6px;">' +
                     o.items.map(function (it) { return '• ' + esc(it.name) + ' × <b>' + it.qty + '</b>'; }).join("<br>") +
                   '</div>' +
-                  '<div style="font-size:12.5px;font-weight:900;color:var(--emerald);margin-bottom:8px;">الإجمالي: ' + fmtNum(o.total) + ' ' + esc(curSym()) + (Number(o.deliveryFee) > 0 ? (' (شامل توصيل ' + fmtNum(o.deliveryFee) + ')') : (o.deliveryCity ? ' (توصيل مجاني)' : '')) + (o.refCode ? (' | 💼 عمولة ' + esc(o.refName) + ': ' + fmtNum(o.commission)) : ' | 🛍️ بيع مباشر') + '</div>' +
+                  '<div style="font-size:12.5px;font-weight:900;color:var(--emerald);margin-bottom:8px;">الإجمالي: ' + fmtNum(o.total) + ' ' + esc(curSym()) + (Number(o.deliveryFee) > 0 ? (' (شامل توصيل ' + fmtNum(o.deliveryFee) + ')') : (o.deliveryCity ? ' (توصيل مجاني)' : '')) + (o.paymentMethod ? (' • 💳 ' + esc(o.paymentMethod) + (o.paymentRef ? (' [' + esc(o.paymentRef) + ']') : '')) : '') + (o.refCode ? (' | 💼 عمولة ' + esc(o.refName) + ': ' + fmtNum(o.commission)) : ' | 🛍️ بيع مباشر') + '</div>' +
                   '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
                     '<select class="select" style="flex:1;padding:7px;font-size:12px;" data-ost="' + esc(o.id) + '">' +
                       '<option value="new"' + (o.status === "new" ? " selected" : "") + '>جديد</option>' +
