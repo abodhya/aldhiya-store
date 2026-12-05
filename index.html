@@ -1232,6 +1232,306 @@
     var AFF_SESSION_KEY = "aldhiya_aff_session_v1";
     var CUST_PROFILE_KEY = "aldhiya_cust_profile_v1";
     var THEME_KEY = "aldhiya_theme_v1";
+    // ==================== محرك إشعارات الخلفية الحقيقية (Firebase Cloud Messaging) ====================
+    var ALDHIYA_FCM_V1 = true;
+    var FCM_CONFIG = {
+      apiKey: "AIzaSyBt8M7KT2SE9ZFebBvIoSoBGo_f7m8Yzy4",
+      authDomain: "aldhiya-store.firebaseapp.com",
+      databaseURL: "https://aldhiya-store-default-rtdb.firebaseio.com",
+      projectId: "aldhiya-store",
+      storageBucket: "aldhiya-store.firebasestorage.app",
+      messagingSenderId: "69687633259",
+      appId: "1:69687633259:web:4966757932d8d4f154582e"
+    };
+    var FCM_VAPID_KEY = "BHBGaDRVLO_xYL4JNuTD-npZTA_U43yGdpHnHhevrwgJDzIiMiqDACAcFC3jAgqHz00sLLcJqNTHhX19f6KBnfw";
+    var FCM_TOKEN_KEY = "aldhiya_fcm_token_v1";
+    var fcmSdkPromise = null;
+    var fcmOnMessageBound = false;
+    var fcmDevicesCount = 0;
+
+    function fcmFbBase() {
+      if (typeof getFbBase === "function") {
+        var b = getFbBase();
+        if (b) return b;
+      }
+      return FCM_CONFIG.databaseURL;
+    }
+
+    function fcmLoadScript(src) {
+      return new Promise(function (resolve, reject) {
+        var existing = document.querySelector('script[data-fcm-src="' + src + '"]');
+        if (existing) {
+          if (existing.getAttribute("data-loaded") === "1") return resolve();
+          existing.addEventListener("load", resolve);
+          existing.addEventListener("error", reject);
+          return;
+        }
+        var s = document.createElement("script");
+        s.src = src;
+        s.async = true;
+        s.setAttribute("data-fcm-src", src);
+        s.onload = function () { s.setAttribute("data-loaded", "1"); resolve(); };
+        s.onerror = reject;
+        document.head.appendChild(s);
+      });
+    }
+
+    function ensureFcmSdk() {
+      if (fcmSdkPromise) return fcmSdkPromise;
+      fcmSdkPromise = fcmLoadScript("https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js")
+        .then(function () {
+          return fcmLoadScript("https://www.gstatic.com/firebasejs/10.12.5/firebase-messaging-compat.js");
+        })
+        .then(function () {
+          if (!window.firebase) throw new Error("Firebase SDK unavailable");
+          if (!window.firebase.apps || !window.firebase.apps.length) {
+            window.firebase.initializeApp(FCM_CONFIG);
+          }
+          return window.firebase.messaging();
+        });
+      return fcmSdkPromise;
+    }
+
+    function makeFcmTokenKey(token) {
+      var h = 2166136261;
+      for (var i = 0; i < token.length; i++) {
+        h ^= token.charCodeAt(i);
+        h = (h * 16777619) >>> 0;
+      }
+      var tail = token.replace(/[^a-zA-Z0-9]/g, "").slice(-14);
+      return "tkn_" + h.toString(16) + "_" + tail;
+    }
+
+    function waitSwActive(reg) {
+      return new Promise(function (resolve) {
+        if (reg.active) return resolve(reg);
+        var sw = reg.installing || reg.waiting;
+        if (!sw) return resolve(reg);
+        var done = false;
+        function finish() {
+          if (!done) { done = true; resolve(reg); }
+        }
+        sw.addEventListener("statechange", function () {
+          if (sw.state === "activated") finish();
+        });
+        setTimeout(finish, 3500);
+      });
+    }
+
+    function saveFcmTokenToDb(token) {
+      var key = makeFcmTokenKey(token);
+      var now = Date.now();
+      var payload = {
+        token: token,
+        standalone: (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true,
+        ts: now,
+        dateStr: new Date(now).toLocaleDateString("ar-YE")
+      };
+      try { localStorage.setItem(FCM_TOKEN_KEY, token); } catch (e) {}
+      return fetch(fcmFbBase() + "/aldhiya_fcm_tokens_v1/" + encodeURIComponent(key) + ".json", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      }).then(function () { return token; });
+    }
+
+    function registerFcmDevice(silent) {
+      if (!("Notification" in window) || !("serviceWorker" in navigator)) {
+        if (!silent) showToast("⚠️ المتصفح لا يدعم إشعارات الخلفية");
+        return Promise.resolve(null);
+      }
+      if (location.protocol !== "https:" && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
+        if (!silent) showToast("⚠️ إشعارات الخلفية تعمل فقط على الرابط الرسمي HTTPS");
+        return Promise.resolve(null);
+      }
+      var permPromise = silent
+        ? Promise.resolve(Notification.permission)
+        : (Notification.permission === "granted" ? Promise.resolve("granted") : Notification.requestPermission());
+
+      return permPromise.then(function (perm) {
+        if (perm !== "granted") {
+          if (!silent) showToast("⚠️ يرجى السماح بالإشعارات لتصلك العروض والتطبيق مغلق");
+          return null;
+        }
+        return ensureFcmSdk().then(function (messaging) {
+          if (!fcmOnMessageBound) {
+            fcmOnMessageBound = true;
+            messaging.onMessage(function (payload) {
+              var n = (payload && payload.notification) || (payload && payload.data) || {};
+              var item = { title: n.title || "عرض جديد في متجر الضياء", body: n.body || "" };
+              if (typeof liteShowPromoToast === "function") {
+                liteShowPromoToast(item);
+              } else {
+                showToast("🔔 " + item.title);
+              }
+            });
+          }
+          return navigator.serviceWorker
+            .register("/firebase-messaging-sw.js", { scope: "/firebase-cloud-messaging-push-scope" })
+            .then(waitSwActive)
+            .then(function (reg) {
+              return messaging.getToken({ vapidKey: FCM_VAPID_KEY, serviceWorkerRegistration: reg });
+            })
+            .then(function (token) {
+              if (!token) throw new Error("Empty FCM token");
+              return saveFcmTokenToDb(token).then(function () {
+                if (!silent) showToast("📡 تم تفعيل إشعارات الخلفية بنجاح!");
+                fetchFcmDevicesCount();
+                return token;
+              });
+            });
+        });
+      }).catch(function (err) {
+        if (!silent) showToast("⚠️ تعذّر تفعيل FCM: " + (err && err.message ? err.message : "جرّب من الرابط الرسمي"));
+        return null;
+      });
+    }
+
+    function fetchFcmDevicesCount() {
+      return fetch(fcmFbBase() + "/aldhiya_fcm_tokens_v1.json?shallow=true&_t=" + Date.now())
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (obj) {
+          fcmDevicesCount = (obj && typeof obj === "object") ? Object.keys(obj).length : 0;
+          var badge = document.getElementById("fcmDevCountPill");
+          if (badge) badge.textContent = "📡 " + fcmDevicesCount + " جهاز خلفية";
+          return fcmDevicesCount;
+        })
+        .catch(function () { return fcmDevicesCount; });
+    }
+
+    function getAdminPinForFcm() {
+      var s = (typeof state !== "undefined" && state && state.settings) ? state.settings : {};
+      return String(s.adminPin || s.pin || s.adminCode || s.adminPass || "2026");
+    }
+
+    function sendFcmPushBroadcast(title, body, testToken) {
+      return fetch("/api/send-push", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: title,
+          body: body || "تصفّح أحدث عروض متجر الضياء الآن",
+          url: location.origin + "/",
+          adminPin: getAdminPinForFcm(),
+          testToken: testToken || ""
+        })
+      }).then(function (r) {
+        return r.json().then(function (data) { return { ok: r.ok && data && data.ok, data: data || {} }; });
+      }).then(function (res) {
+        if (res.ok) {
+          var sent = res.data.sent || 0;
+          if (testToken) {
+            showToast(sent > 0 ? "📡 وصل إشعار الخلفية لجوالك بنجاح!" : "⚠️ لم يصل الإشعار، تأكد من تفعيل الإشعارات");
+          } else {
+            showToast("📡 تم إرسال إشعار خلفية (FCM) إلى " + sent + " جهاز");
+          }
+          fetchFcmDevicesCount();
+        } else if (res.data && res.data.missing_env) {
+          showToast("⚠️ أضف FIREBASE_SERVICE_ACCOUNT في إعدادات Vercel لتفعيل الإرسال الخلفي");
+        } else {
+          showToast("⚠️ تنبيه FCM: " + ((res.data && res.data.error) || "تعذّر الإرسال السحابي"));
+        }
+        return res;
+      }).catch(function () {
+        showToast("⚠️ تعذّر الاتصال بمسار الإرسال السحابي /api/send-push");
+        return { ok: false };
+      });
+    }
+
+    function mountFcmAdminControls() {
+      var bcCard = document.getElementById("adminLiteBroadcastCard");
+      if (bcCard) {
+        if (!document.getElementById("fcmAdminSubBox")) {
+          var box = document.createElement("div");
+          box.id = "fcmAdminSubBox";
+          box.style.cssText = "margin-top:10px;padding:10px;border-radius:12px;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.35);";
+          box.innerHTML =
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:7px;">' +
+              '<span style="font-size:12px;font-weight:900;color:var(--emerald,#10b981);">📡 إشعارات الخلفية الحقيقية (FCM)</span>' +
+              '<span class="status-pill st-delivered" id="fcmDevCountPill">📡 ' + fcmDevicesCount + ' جهاز خلفية</span>' +
+            '</div>' +
+            '<p style="margin:0 0 8px 0;font-size:11px;color:var(--muted);line-height:1.5;">عند الضغط على «إرسال لكل العملاء» بالأعلى سيُرسل الإشعار تلقائياً للخلفية حتى والتطبيق مغلق.</p>' +
+            '<div class="row-2">' +
+              '<button type="button" class="btn btn-emerald btn-sm" id="fcmRegSelfBtn">📡 تفعيل على جوالي</button>' +
+              '<button type="button" class="btn btn-outline btn-sm" id="fcmTestSelfBtn">🧪 اختبار خلفية لجوالي</button>' +
+            '</div>';
+          bcCard.appendChild(box);
+
+          document.getElementById("fcmRegSelfBtn").addEventListener("click", function () {
+            registerFcmDevice(false);
+          });
+          document.getElementById("fcmTestSelfBtn").addEventListener("click", function () {
+            registerFcmDevice(false).then(function (tok) {
+              if (!tok) return;
+              var t = (document.getElementById("bcTitleInput") && document.getElementById("bcTitleInput").value.trim()) || "🔥 تجربة إشعار خلفية - متجر الضياء";
+              var b = (document.getElementById("bcBodyInput") && document.getElementById("bcBodyInput").value.trim()) || "الإشعارات الخلفية (FCM) تعمل بنجاح حتى والتطبيق مغلق!";
+              sendFcmPushBroadcast(t, b, tok);
+            });
+          });
+        }
+
+        var sendBtn = document.getElementById("sendBcBtn");
+        if (sendBtn && !sendBtn.__fcmHooked) {
+          sendBtn.__fcmHooked = true;
+          sendBtn.addEventListener("click", function () {
+            var t = (document.getElementById("bcTitleInput") && document.getElementById("bcTitleInput").value.trim()) || "";
+            var b = (document.getElementById("bcBodyInput") && document.getElementById("bcBodyInput").value.trim()) || "";
+            if (!t) return;
+            sendFcmPushBroadcast(t, b, "");
+          }, true);
+        }
+        fetchFcmDevicesCount();
+        return;
+      }
+
+      var lockBtn = document.getElementById("lockAdminBtn");
+      if (!lockBtn) return;
+      var parentCard = lockBtn.closest(".card");
+      var host = parentCard ? parentCard.parentNode : null;
+      if (!host || document.getElementById("adminFcmStandaloneCard")) return;
+
+      var card = document.createElement("div");
+      card.className = "card";
+      card.id = "adminFcmStandaloneCard";
+      card.innerHTML =
+        '<div class="card-hdr"><span>📡 إشعارات الخلفية الحقيقية (FCM)</span><span class="status-pill st-delivered" id="fcmDevCountPill">📡 ' + fcmDevicesCount + ' جهاز خلفية</span></div>' +
+        '<p style="margin:0 0 9px 0;font-size:12px;color:var(--muted);line-height:1.5;">أرسل إشعاراً فورياً يصل لجوالات العملاء حتى والتطبيق مغلق والشاشة مطفأة.</p>' +
+        '<label class="field-lbl">عنوان الإشعار / العرض</label>' +
+        '<input type="text" class="input" id="fcmTitleIn" placeholder="مثال: 🔥 عرض جديد اليوم في متجر الضياء">' +
+        '<label class="field-lbl">تفاصيل الإشعار</label>' +
+        '<input type="text" class="input" id="fcmBodyIn" placeholder="مثال: اطلب الآن والدفع عند الاستلام">' +
+        '<div class="row-2" style="margin-top:9px;">' +
+          '<button type="button" class="btn btn-gold btn-sm" id="fcmSendAllBtn">📢 إرسال لكل الأجهزة</button>' +
+          '<button type="button" class="btn btn-emerald btn-sm" id="fcmRegSelfBtn">📡 تفعيل واختبار جوالي</button>' +
+        '</div>';
+      host.appendChild(card);
+
+      document.getElementById("fcmSendAllBtn").addEventListener("click", function () {
+        var t = (document.getElementById("fcmTitleIn").value || "").trim();
+        var b = (document.getElementById("fcmBodyIn").value || "").trim();
+        if (!t) return showToast("⚠️ اكتب عنوان الإشعار أولاً");
+        sendFcmPushBroadcast(t, b, "");
+      });
+      document.getElementById("fcmRegSelfBtn").addEventListener("click", function () {
+        registerFcmDevice(false).then(function (tok) {
+          if (tok) sendFcmPushBroadcast("🔥 تجربة إشعار خلفية - متجر الضياء", "إشعارات FCM تعمل بنجاح!", tok);
+        });
+      });
+      fetchFcmDevicesCount();
+    }
+
+    function initFcmEngine() {
+      document.addEventListener("click", function (ev) {
+        var btn = ev.target && ev.target.closest ? ev.target.closest("#liteBarNotifBtn") : null;
+        if (btn) {
+          setTimeout(function () { registerFcmDevice(false); }, 350);
+        }
+      });
+      if ("Notification" in window && Notification.permission === "granted") {
+        setTimeout(function () { registerFcmDevice(true); }, 1800);
+      }
+    }
+    setTimeout(initFcmEngine, 600);
     // ==================== محرك زر التثبيت والإشعارات الخفيفة (بدون Service Account) ====================
     var LITE_NOTIF_OPT_KEY = "aldhiya_lite_notif_opt_v1";
     var LITE_LAST_SEEN_KEY = "aldhiya_lite_last_seen_v1";
@@ -3695,6 +3995,7 @@
           document.getElementById("adminPanelBox").style.display = "none";
           document.getElementById("adminLockBox").style.display = "block";
         });
+        setTimeout(mountFcmAdminControls, 60);
         mountLiteBroadcastCard();
         mountAdminCustomersCard();
         bindAdminPaymentCard();
