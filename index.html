@@ -800,6 +800,93 @@
       border: 1px solid var(--border-soft);
       margin-bottom: 7px;
     }
+  
+    /* نافذة التثبيت الذكي وتسجيل العملاء */
+    .smart-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 9500;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+      background: rgba(2, 6, 23, 0.82);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+    .smart-overlay.open { display: flex; }
+    .smart-box {
+      width: 100%;
+      max-width: 410px;
+      max-height: 92vh;
+      overflow-y: auto;
+      border-radius: 22px;
+      padding: 18px 16px;
+      background: var(--card, #0f172a);
+      border: 1.5px solid rgba(251, 191, 36, 0.45);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      color: var(--text, #f8fafc);
+    }
+    .smart-head {
+      text-align: center;
+      margin-bottom: 12px;
+    }
+    .smart-badge {
+      display: inline-block;
+      padding: 4px 11px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 900;
+      background: rgba(251, 191, 36, 0.16);
+      color: var(--gold, #fbbf24);
+      border: 1px solid rgba(251, 191, 36, 0.35);
+      margin-bottom: 6px;
+    }
+    .smart-install-card {
+      padding: 11px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(251, 191, 36, 0.10));
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      margin-bottom: 12px;
+    }
+    .smart-hint {
+      display: none;
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: rgba(0, 0, 0, 0.28);
+      font-size: 11.5px;
+      line-height: 1.55;
+      color: var(--muted, #cbd5e1);
+    }
+    .smart-hint.show { display: block; }
+    .smart-coupon-box {
+      display: none;
+      text-align: center;
+      padding: 12px;
+      border-radius: 14px;
+      background: rgba(16, 185, 129, 0.15);
+      border: 1.5px dashed var(--emerald, #10b981);
+      margin-top: 10px;
+    }
+    .smart-coupon-box.show { display: block; }
+    .cust-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 10px;
+      border-radius: 12px;
+      background: var(--card-2, rgba(255, 255, 255, 0.04));
+      border: 1px solid var(--border-soft, rgba(255, 255, 255, 0.09));
+      margin-bottom: 7px;
+    }
+    .cust-list-scroll {
+      max-height: 290px;
+      overflow-y: auto;
+      padding-left: 2px;
+      margin-top: 8px;
+    }
   </style>
 </head>
 <body>
@@ -1020,6 +1107,457 @@
     var AFF_SESSION_KEY = "aldhiya_aff_session_v1";
     var CUST_PROFILE_KEY = "aldhiya_cust_profile_v1";
     var THEME_KEY = "aldhiya_theme_v1";
+    // ==================== محرك التثبيت الذكي وقاعدة بيانات العملاء (CRM) ====================
+    var SMART_REG_KEY = "aldhiya_cust_registered_v1";
+    var SMART_DISMISS_KEY = "aldhiya_smart_dismiss_s1";
+    var smartDeferredPrompt = null;
+    var adminCustomersCache = [];
+    var smartModalBound = false;
+
+    window.addEventListener("beforeinstallprompt", function (e) {
+      e.preventDefault();
+      smartDeferredPrompt = e;
+      updateSmartInstallUi();
+    });
+
+    function normalizeDigits(str) {
+      return String(str || "")
+        .replace(/[٠-٩]/g, function (d) { return String("٠١٢٣٤٥٦٧٨٩".indexOf(d)); })
+        .replace(/[۰-۹]/g, function (d) { return String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)); });
+    }
+
+    function cleanCustKey(phone) {
+      return normalizeDigits(phone).replace(/[^\d]/g, "").slice(-15);
+    }
+
+    function formatWaPhone(phone) {
+      var d = cleanCustKey(phone);
+      if (d.indexOf("00") === 0) d = d.slice(2);
+      if (d.length === 9 && d.charAt(0) === "7") return "967" + d;
+      if (d.length === 10 && d.indexOf("07") === 0) return "967" + d.slice(1);
+      return d;
+    }
+
+    function copySmartText(val, msg) {
+      if (!val) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(val).then(function () {
+          showToast(msg || "📋 تم النسخ بنجاح");
+        }).catch(function () { fallbackCopySmart(val, msg); });
+      } else {
+        fallbackCopySmart(val, msg);
+      }
+    }
+
+    function fallbackCopySmart(val, msg) {
+      try {
+        var ta = document.createElement("textarea");
+        ta.value = val;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+        showToast(msg || "📋 تم النسخ بنجاح");
+      } catch (e) {
+        showToast("⚠️ تعذّر النسخ التلقائي");
+      }
+    }
+
+    function isStandaloneApp() {
+      return (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true;
+    }
+
+    function isIosDevice() {
+      return /iphone|ipad|ipod/i.test(navigator.userAgent || "");
+    }
+
+    function isInAppBrowser() {
+      return /FBAN|FBAV|Instagram|WhatsApp|Line|Snapchat|wv\)/i.test(navigator.userAgent || "");
+    }
+
+    function getSmartGateCfg() {
+      var s = (typeof state !== "undefined" && state && state.settings) ? state.settings : {};
+      return {
+        enabled: s.smartGateEnabled !== false,
+        required: s.smartGateRequired === true,
+        offer: (s.smartGateOffer || "").trim() || "🎁 سجّل اسمك ورقم جوالك لمرة واحدة لتصلك أقوى عروض متجر الضياء وكود الخصم الفوري"
+      };
+    }
+
+    function pushCustomerToFirebase(cust) {
+      var base = getFbBase();
+      if (!base || !cust || !cust.key) return Promise.resolve(false);
+      return fetch(base + "/aldhiya_customers_v1/" + encodeURIComponent(cust.key) + ".json", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(cust)
+      }).then(function (r) { return r.ok; }).catch(function () { return false; });
+    }
+
+    function pullCustomersFromFirebase() {
+      var base = getFbBase();
+      if (!base) return Promise.resolve([]);
+      return fetch(base + "/aldhiya_customers_v1.json?_t=" + Date.now())
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (obj) {
+          var arr = [];
+          if (obj && typeof obj === "object") {
+            Object.keys(obj).forEach(function (k) {
+              var c = obj[k];
+              if (c && c.phone) arr.push(c);
+            });
+          }
+          arr.sort(function (a, b) { return (b.lastSeen || b.ts || 0) - (a.lastSeen || a.ts || 0); });
+          adminCustomersCache = arr;
+          return arr;
+        })
+        .catch(function () { return adminCustomersCache; });
+    }
+
+    function updateSmartInstallUi() {
+      var btn = document.getElementById("smartInstallBtn");
+      var desc = document.getElementById("smartInstallDesc");
+      var hint = document.getElementById("smartInstallHint");
+      if (!btn || !desc || !hint) return;
+      if (isStandaloneApp()) {
+        desc.textContent = "أنت تتصفّح الآن من داخل تطبيق متجر الضياء المثبّت ✅";
+        btn.textContent = "✅ مثبّت";
+        btn.disabled = true;
+        hint.classList.remove("show");
+      } else if (smartDeferredPrompt) {
+        desc.textContent = "جاهز للتثبيت الفوري بضغطة زر على شاشة جوالك";
+        btn.textContent = "📲 تثبيت الآن";
+        btn.disabled = false;
+      } else {
+        desc.textContent = "أضف متجر الضياء للشاشة الرئيسية للوصول السريع للعروض";
+        btn.textContent = "📲 طريقة التثبيت";
+        btn.disabled = false;
+      }
+    }
+
+    function closeSmartWelcomeModal() {
+      var ov = document.getElementById("smartWelcomeModal");
+      if (ov) ov.classList.remove("open");
+    }
+
+    function openSmartWelcomeModal(isPreview) {
+      var ov = document.getElementById("smartWelcomeModal");
+      if (!ov) return;
+      var cfg = getSmartGateCfg();
+      var offerEl = document.getElementById("smartModalOffer");
+      var skipBtn = document.getElementById("smartSkipBtn");
+      var formBox = document.getElementById("smartRegFormBox");
+      var okBox = document.getElementById("smartCouponSuccess");
+
+      if (offerEl) offerEl.textContent = cfg.offer;
+      if (formBox) formBox.style.display = "block";
+      if (okBox) okBox.classList.remove("show");
+
+      if (skipBtn) {
+        if (cfg.required && !isPreview) {
+          skipBtn.style.display = "none";
+        } else {
+          skipBtn.style.display = "block";
+          skipBtn.textContent = isPreview ? "إغلاق المعاينة ✕" : "تصفّح المتجر أولاً ✕";
+        }
+      }
+
+      var prof = loadJson(CUST_PROFILE_KEY, {});
+      var reg = loadJson(SMART_REG_KEY, null);
+      if (!isPreview) {
+        if (prof.name && !document.getElementById("smartCustName").value) document.getElementById("smartCustName").value = prof.name;
+        if (prof.phone && !document.getElementById("smartCustPhone").value) document.getElementById("smartCustPhone").value = prof.phone;
+        if ((prof.city || prof.addr) && !document.getElementById("smartCustCity").value) document.getElementById("smartCustCity").value = prof.city || prof.addr;
+      } else if (reg) {
+        document.getElementById("smartCustName").value = reg.name || "";
+        document.getElementById("smartCustPhone").value = reg.phone || "";
+        document.getElementById("smartCustCity").value = reg.city || "";
+      }
+
+      updateSmartInstallUi();
+      ov.classList.add("open");
+    }
+
+    function bindSmartWelcomeModal() {
+      if (smartModalBound) return;
+      smartModalBound = true;
+
+      var instBtn = document.getElementById("smartInstallBtn");
+      var hint = document.getElementById("smartInstallHint");
+      var skipBtn = document.getElementById("smartSkipBtn");
+      var subBtn = document.getElementById("smartRegSubmitBtn");
+      var goBtn = document.getElementById("smartCopyCouponGoBtn");
+
+      if (instBtn) {
+        instBtn.addEventListener("click", function () {
+          if (isStandaloneApp()) return;
+          if (smartDeferredPrompt) {
+            smartDeferredPrompt.prompt();
+            smartDeferredPrompt.userChoice.then(function (ch) {
+              if (ch && ch.outcome === "accepted") {
+                showToast("🎉 جاري تثبيت تطبيق متجر الضياء على جوالك");
+                smartDeferredPrompt = null;
+                updateSmartInstallUi();
+              }
+            }).catch(function () {});
+          } else if (hint) {
+            if (isIosDevice()) {
+              hint.innerHTML = "<b>على الآيفون (Safari):</b> اضغط أيقونة المشاركة <b>⬆️</b> بالأسفل، ثم اختر <b>«إضافة إلى الشاشة الرئيسية»</b>.";
+            } else if (isInAppBrowser()) {
+              hint.innerHTML = "<b>تفتح الرابط من داخل واتساب أو فيسبوك:</b> اضغط النقاط <b>⋮</b> في الأعلى واختر <b>«الفتح في Chrome»</b> ثم اضغط تثبيت، أو سجّل رقمك الآن وتصفّح مباشرة.";
+            } else {
+              hint.innerHTML = "<b>على متصفح Chrome:</b> اضغط النقاط الثلاث <b>⋮</b> في أعلى المتصفح، ثم اختر <b>«الإضافة إلى الشاشة الرئيسية»</b> ثم <b>«تثبيت»</b>.";
+            }
+            hint.classList.toggle("show");
+          }
+        });
+      }
+
+      if (skipBtn) {
+        skipBtn.addEventListener("click", function () {
+          try { sessionStorage.setItem(SMART_DISMISS_KEY, "1"); } catch (e) {}
+          closeSmartWelcomeModal();
+        });
+      }
+
+      if (subBtn) {
+        subBtn.addEventListener("click", function () {
+          var name = (document.getElementById("smartCustName").value || "").trim();
+          var rawPhone = (document.getElementById("smartCustPhone").value || "").trim();
+          var city = (document.getElementById("smartCustCity").value || "").trim();
+          var key = cleanCustKey(rawPhone);
+
+          if (!name || name.length < 2) return showToast("⚠️ يرجى كتابة اسمك الكريم");
+          if (key.length < 7) return showToast("⚠️ يرجى إدخال رقم جوال صحيح");
+
+          var prev = loadJson(SMART_REG_KEY, {});
+          var mk = (typeof getActiveRef === "function") ? getActiveRef() : null;
+          var now = Date.now();
+          var custObj = {
+            key: key,
+            name: name,
+            phone: normalizeDigits(rawPhone).replace(/\s+/g, ""),
+            city: city,
+            refCode: mk ? mk.code : (prev.refCode || ""),
+            refName: mk ? mk.name : (prev.refName || ""),
+            installed: isStandaloneApp(),
+            ts: prev.ts || now,
+            lastSeen: now,
+            dateStr: new Date(now).toLocaleDateString("ar-YE")
+          };
+
+          saveJson(SMART_REG_KEY, custObj);
+          var prof = loadJson(CUST_PROFILE_KEY, {});
+          saveJson(CUST_PROFILE_KEY, Object.assign({}, prof, {
+            name: name,
+            phone: custObj.phone,
+            addr: prof.addr || city,
+            city: prof.city || city
+          }));
+
+          pushCustomerToFirebase(custObj);
+
+          var code = (state.settings && state.settings.couponCode) ? String(state.settings.couponCode).trim() : "";
+          var pct = (state.settings && Number(state.settings.couponPct)) || 0;
+          if (code && pct > 0) {
+            document.getElementById("smartRegFormBox").style.display = "none";
+            document.getElementById("smartCouponInfo").innerHTML =
+              'هديتك كود خصم <b style="color:var(--gold);">' + pct + '%</b> عند الطلب: <b dir="ltr" style="color:var(--gold);font-size:14px;">' + esc(code) + '</b>';
+            document.getElementById("smartCopyCouponGoBtn").textContent = "📋 نسخ كود الخصم والبدء بالتسوق";
+            document.getElementById("smartCouponSuccess").classList.add("show");
+          } else {
+            showToast("✅ أهلاً بك يا " + name + " في متجر الضياء!");
+            closeSmartWelcomeModal();
+          }
+        });
+      }
+
+      if (goBtn) {
+        goBtn.addEventListener("click", function () {
+          var code = (state.settings && state.settings.couponCode) ? String(state.settings.couponCode).trim() : "";
+          if (code) copySmartText(code, "📋 تم نسخ كود الخصم: " + code);
+          closeSmartWelcomeModal();
+        });
+      }
+    }
+
+    function initSmartWelcomeAndCrm() {
+      bindSmartWelcomeModal();
+      var reg = loadJson(SMART_REG_KEY, null);
+      if (reg && reg.key) {
+        // تحديث حالة التثبيت وآخر زيارة بصمت
+        reg.lastSeen = Date.now();
+        reg.installed = isStandaloneApp();
+        saveJson(SMART_REG_KEY, reg);
+        pushCustomerToFirebase(reg);
+        return;
+      }
+      var dismissed = false;
+      try { dismissed = sessionStorage.getItem(SMART_DISMISS_KEY) === "1"; } catch (e) {}
+      setTimeout(function () {
+        var cfg = getSmartGateCfg();
+        if (!cfg.enabled) return;
+        if (loadJson(SMART_REG_KEY, null)) return;
+        if (typeof adminUnlocked !== "undefined" && adminUnlocked) return;
+        if (!cfg.required && dismissed) return;
+        openSmartWelcomeModal(false);
+      }, 3200);
+    }
+
+    setTimeout(initSmartWelcomeAndCrm, 500);
+
+    function renderAdminCustomersRows(filterText) {
+      var listEl = document.getElementById("adminCustListBox");
+      var cntEl = document.getElementById("adminCustCountPill");
+      if (!listEl) return;
+      var q = normalizeDigits(filterText || "").trim().toLowerCase();
+      var rows = adminCustomersCache.filter(function (c) {
+        if (!q) return true;
+        return (String(c.name || "").toLowerCase().indexOf(q) !== -1) ||
+               (normalizeDigits(c.phone || "").indexOf(q) !== -1) ||
+               (String(c.city || "").toLowerCase().indexOf(q) !== -1);
+      });
+      if (cntEl) cntEl.textContent = adminCustomersCache.length + " عميل";
+
+      if (!rows.length) {
+        listEl.innerHTML = '<div style="text-align:center;padding:16px 8px;color:var(--muted);font-size:12px;">لا يوجد عملاء مسجّلون مطابقون حالياً</div>';
+        return;
+      }
+
+      var storeNm = (state.settings && state.settings.storeName) ? state.settings.storeName : "متجر الضياء";
+      listEl.innerHTML = rows.map(function (c) {
+        var wa = formatWaPhone(c.phone);
+        var waMsg = encodeURIComponent("أهلاً بك يا " + (c.name || "") + " في " + storeNm + " ✨\nوصلتنا عروض جديدة ومميزة اليوم، يسعدنا تصفّحك للمتجر:\n" + location.origin);
+        var meta = (c.city ? ("📍 " + esc(c.city) + " • ") : "") +
+                   (c.installed ? "📲 مثبّت • " : "") +
+                   (c.refCode ? ("💼 " + esc(c.refCode) + " • ") : "") +
+                   esc(c.dateStr || "");
+        return (
+          '<div class="cust-row">' +
+            '<div style="min-width:0;flex:1;">' +
+              '<div style="font-weight:900;font-size:12.5px;">👤 ' + esc(c.name || "عميل") + '</div>' +
+              '<div dir="ltr" style="font-family:monospace;font-size:12px;color:var(--gold);font-weight:800;text-align:right;">' + esc(c.phone) + '</div>' +
+              '<div style="font-size:10.5px;color:var(--muted);margin-top:2px;">' + meta + '</div>' +
+            '</div>' +
+            '<div style="display:flex;gap:5px;flex-shrink:0;">' +
+              '<a class="btn btn-sm btn-emerald" target="_blank" rel="noopener" href="https://wa.me/' + esc(wa) + '?text=' + waMsg + '" style="text-decoration:none;">💬</a>' +
+              '<button type="button" class="btn btn-sm btn-outline" data-copycust="' + esc(c.phone) + '">📋</button>' +
+            '</div>' +
+          '</div>'
+        );
+      }).join("");
+
+      listEl.querySelectorAll("[data-copycust]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          copySmartText(this.getAttribute("data-copycust"), "📋 تم نسخ رقم العميل");
+        });
+      });
+    }
+
+    function exportCustomersCsv() {
+      if (!adminCustomersCache.length) return showToast("⚠️ لا يوجد عملاء للتصدير بعد");
+      var lines = ["الاسم,رقم الجوال,المدينة,التطبيق مثبّت,كود المسوّق,التاريخ"];
+      adminCustomersCache.forEach(function (c) {
+        var cols = [
+          c.name || "",
+          c.phone || "",
+          c.city || "",
+          c.installed ? "نعم" : "لا",
+          c.refCode || "",
+          c.dateStr || ""
+        ].map(function (v) { return '"' + String(v).replace(/"/g, '""') + '"'; });
+        lines.push(cols.join(","));
+      });
+      var blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = "aldhiya-customers.csv";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      showToast("⬇️ تم تنزيل ملف العملاء بنجاح");
+    }
+
+    function mountAdminCustomersCard() {
+      var lockBtn = document.getElementById("lockAdminBtn");
+      if (!lockBtn) return;
+      var parentCard = lockBtn.closest(".card");
+      var host = parentCard ? parentCard.parentNode : null;
+      if (!host || document.getElementById("adminCustomersCard")) return;
+
+      var cfg = getSmartGateCfg();
+      var card = document.createElement("div");
+      card.className = "card";
+      card.id = "adminCustomersCard";
+      card.innerHTML =
+        '<div class="card-hdr"><span>👥 نافذة التثبيت وقاعدة بيانات العملاء</span><span class="status-pill st-delivered" id="adminCustCountPill">' + adminCustomersCache.length + ' عميل</span></div>' +
+        '<p style="margin:0 0 9px 0;font-size:12px;color:var(--muted);line-height:1.5;">تحكّم في نافذة التثبيت الذكي وتسجيل أرقام الزوار، وتواصل مع عملائك المسجّلين في Firebase بضغطة زر.</p>' +
+        '<div class="row-2" style="margin-bottom:8px;">' +
+          '<div><label class="field-lbl">حالة نافذة الترحيب</label>' +
+            '<select class="select" id="setSmartEnabled"><option value="1"' + (cfg.enabled ? ' selected' : '') + '>مفعّلة</option><option value="0"' + (!cfg.enabled ? ' selected' : '') + '>متوقفة</option></select></div>' +
+          '<div><label class="field-lbl">وضع التسجيل عند الدخول</label>' +
+            '<select class="select" id="setSmartReq"><option value="0"' + (!cfg.required ? ' selected' : '') + '>اختياري ذكي (موصى به)</option><option value="1"' + (cfg.required ? ' selected' : '') + '>إلزامي سريع (الاسم+الرقم)</option></select></div>' +
+        '</div>' +
+        '<label class="field-lbl">نص العرض التحفيزي داخل النافذة</label>' +
+        '<input type="text" class="input" id="setSmartOffer" value="' + esc(cfg.offer) + '">' +
+        '<div class="row-2" style="margin-top:8px;margin-bottom:12px;">' +
+          '<button type="button" class="btn btn-gold btn-sm" id="saveSmartCfgBtn">💾 حفظ ومزامنة</button>' +
+          '<button type="button" class="btn btn-outline btn-sm" id="previewSmartModalBtn">👁️ معاينة النافذة</button>' +
+        '</div>' +
+        '<div style="border-top:1px solid var(--border-soft);padding-top:10px;">' +
+          '<div style="display:flex;gap:6px;margin-bottom:8px;">' +
+            '<input type="text" class="input" id="adminCustSearch" placeholder="🔍 ابحث باسم أو رقم عميل..." style="margin:0;flex:1;">' +
+            '<button type="button" class="btn btn-sm btn-emerald" id="refreshCustListBtn">🔄</button>' +
+          '</div>' +
+          '<div class="row-2" style="margin-bottom:8px;">' +
+            '<button type="button" class="btn btn-outline btn-sm" id="copyAllCustPhonesBtn">📋 نسخ كل الأرقام</button>' +
+            '<button type="button" class="btn btn-outline btn-sm" id="exportCustCsvBtn">⬇️ تصدير إكسل CSV</button>' +
+          '</div>' +
+          '<div class="cust-list-scroll" id="adminCustListBox"><div style="text-align:center;padding:12px;color:var(--muted);font-size:12px;">⏳ جاري جلب قائمة العملاء...</div></div>' +
+        '</div>';
+
+      host.appendChild(card);
+
+      document.getElementById("saveSmartCfgBtn").addEventListener("click", function () {
+        state.settings.smartGateEnabled = document.getElementById("setSmartEnabled").value === "1";
+        state.settings.smartGateRequired = document.getElementById("setSmartReq").value === "1";
+        state.settings.smartGateOffer = (document.getElementById("setSmartOffer").value || "").trim();
+        saveStoreData(true);
+        showToast("✅ تم حفظ إعدادات الترحيب والتسجيل ومزامنتها");
+      });
+
+      document.getElementById("previewSmartModalBtn").addEventListener("click", function () {
+        openSmartWelcomeModal(true);
+      });
+
+      document.getElementById("adminCustSearch").addEventListener("input", function () {
+        renderAdminCustomersRows(this.value);
+      });
+
+      document.getElementById("refreshCustListBtn").addEventListener("click", function () {
+        pullCustomersFromFirebase().then(function () {
+          renderAdminCustomersRows(document.getElementById("adminCustSearch").value);
+          showToast("☁️ تم تحديث قائمة العملاء (" + adminCustomersCache.length + ")");
+        });
+      });
+
+      document.getElementById("copyAllCustPhonesBtn").addEventListener("click", function () {
+        if (!adminCustomersCache.length) return showToast("⚠️ لا توجد أرقام لنسخها");
+        var allNums = adminCustomersCache.map(function (c) { return c.phone; }).join("\n");
+        copySmartText(allNums, "📋 تم نسخ " + adminCustomersCache.length + " رقم عميل");
+      });
+
+      document.getElementById("exportCustCsvBtn").addEventListener("click", exportCustomersCsv);
+
+      pullCustomersFromFirebase().then(function () {
+        var sEl = document.getElementById("adminCustSearch");
+        renderAdminCustomersRows(sEl ? sEl.value : "");
+      });
+    }
     var selectedPayId = "cod";
 
     function getPaymentMethods() {
@@ -2652,6 +3190,7 @@
           document.getElementById("adminPanelBox").style.display = "none";
           document.getElementById("adminLockBox").style.display = "block";
         });
+        mountAdminCustomersCard();
         bindAdminPaymentCard();
         document.getElementById("enableNotifTestBtn").addEventListener("click", function () {
           unlockAudioCtx();
@@ -3129,5 +3668,47 @@
     else startLiveOrderWatcher();
   })();
   </script>
+
+  <!-- نافذة التثبيت الذكي والتسجيل السريع للعملاء -->
+  <div class="smart-overlay" id="smartWelcomeModal" role="dialog" aria-modal="true">
+    <div class="smart-box">
+      <div class="smart-head">
+        <div class="smart-badge">✨ أهلاً بك في متجر الضياء</div>
+        <h3 style="margin:0 0 5px 0;font-size:17px;font-weight:900;" id="smartModalTitle">ثبّت التطبيق وسجّل رقمك للعروض</h3>
+        <p style="margin:0;font-size:12px;color:var(--muted);line-height:1.55;" id="smartModalOffer">🎁 سجّل اسمك ورقم جوالك لمرة واحدة لتصلك أقوى عروض متجر الضياء وكود الخصم الفوري</p>
+      </div>
+
+      <div class="smart-install-card" id="smartInstallCard">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <div style="min-width:0;flex:1;">
+            <div style="font-size:12.5px;font-weight:900;color:var(--emerald);">📲 تطبيق متجر الضياء السريع</div>
+            <div style="font-size:11px;color:var(--muted);margin-top:2px;" id="smartInstallDesc">يفتح بملء الشاشة وبسرعة عالية بدون مساحة تخزين</div>
+          </div>
+          <button type="button" class="btn btn-sm btn-emerald" id="smartInstallBtn" style="white-space:nowrap;">تثبيت الآن</button>
+        </div>
+        <div class="smart-hint" id="smartInstallHint"></div>
+      </div>
+
+      <div id="smartRegFormBox">
+        <label class="field-lbl">👤 الاسم الكريم</label>
+        <input type="text" class="input" id="smartCustName" placeholder="اكتب اسمك هنا">
+
+        <label class="field-lbl">📱 رقم الجوال (واتساب)</label>
+        <input type="tel" class="input phone-input" id="smartCustPhone" placeholder="مثال: 77XXXXXXX">
+
+        <label class="field-lbl">📍 المدينة (اختياري)</label>
+        <input type="text" class="input" id="smartCustCity" placeholder="مثال: سيئون / المكلا / عدن">
+
+        <button type="button" class="btn btn-gold btn-full" id="smartRegSubmitBtn" style="margin-top:10px;">✅ تسجيل والدخول للمتجر</button>
+        <button type="button" class="btn btn-outline btn-full btn-sm" id="smartSkipBtn" style="margin-top:7px;">تصفّح المتجر أولاً ✕</button>
+      </div>
+
+      <div class="smart-coupon-box" id="smartCouponSuccess">
+        <div style="font-size:14px;font-weight:900;color:var(--emerald);margin-bottom:4px;">🎉 تم تسجيلك بنجاح في متجر الضياء!</div>
+        <div id="smartCouponInfo" style="font-size:12px;color:var(--text);margin-bottom:8px;"></div>
+        <button type="button" class="btn btn-gold btn-full btn-sm" id="smartCopyCouponGoBtn">🛍️ ابدأ التسوق الآن</button>
+      </div>
+    </div>
+  </div>
 </body>
 </html>
