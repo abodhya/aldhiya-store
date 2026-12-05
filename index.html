@@ -909,7 +909,7 @@
         adminPin: "2026",
         couponCode: "DHIYA10",
         couponPct: 10,
-        firebaseUrl: ""
+        firebaseUrl: "https://aldhiya-store-default-rtdb.firebaseio.com"
       },
       products: [
         {
@@ -1009,6 +1009,10 @@
       }
       if (!Array.isArray(saved.marketers)) saved.marketers = DEFAULT_DATA.marketers;
       if (!Array.isArray(saved.orders)) saved.orders = [];
+      if (!saved.settings.firebaseUrl && DEFAULT_DATA.settings.firebaseUrl) {
+        saved.settings.firebaseUrl = DEFAULT_DATA.settings.firebaseUrl;
+        saveJson(STORE_KEY, saved);
+      }
       return saved;
     }
     function saveStoreData(syncCloud) {
@@ -1101,7 +1105,7 @@
             saveJson(REF_KEY, { code: mk.code, ts: Date.now() });
             if (!prev || prev.code !== mk.code) {
               mk.clicks = (Number(mk.clicks) || 0) + 1;
-              saveStoreData(true);
+              saveStoreData(false);
             }
           }
         }
@@ -1134,7 +1138,7 @@
     // ==================== المزامنة السحابية الاختيارية (Firebase) ====================
     function getFbBase() {
       var u = (state.settings.firebaseUrl || "").trim().replace(/\/+$/, "");
-      return /^https:\/\/.+\.firebaseio\.com/i.test(u) ? u : "";
+      return /^https:\/\/.+\.(?:firebaseio\.com|firebasedatabase\.app)/i.test(u) ? u : "";
     }
 
     function pushAllToFirebase() {
@@ -1157,34 +1161,71 @@
       }).then(function (r) { return r.ok; }).catch(function () { return false; });
     }
 
+    function pushSingleMarketerToFirebase(mk) {
+      var base = getFbBase();
+      if (!base || !mk || !mk.code) return Promise.resolve(false);
+      return fetch(base + "/aldhiya_marketers_v1/" + encodeURIComponent(mk.code) + ".json", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(mk)
+      }).then(function (r) { return r.ok; }).catch(function () { return false; });
+    }
+
     function pullFromFirebase(silent) {
       var base = getFbBase();
       if (!base) return Promise.resolve(false);
+      var q = "?_t=" + Date.now();
       return Promise.all([
-        fetch(base + "/aldhiya_store_v1.json?_t=" + Date.now()).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
-        fetch(base + "/aldhiya_orders_v1.json?_t=" + Date.now()).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
+        fetch(base + "/aldhiya_store_v1.json" + q).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
+        fetch(base + "/aldhiya_orders_v1.json" + q).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
+        fetch(base + "/aldhiya_marketers_v1.json" + q).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
       ]).then(function (res) {
         var remote = res[0];
         var remoteOrdersObj = res[1];
+        var remoteMarketersObj = res[2];
+        var changed = false;
+
         if (remote && remote.settings && Array.isArray(remote.products)) {
           var fbUrlKeep = state.settings.firebaseUrl;
           state.settings = Object.assign({}, state.settings, remote.settings, { firebaseUrl: remote.settings.firebaseUrl || fbUrlKeep });
           state.products = remote.products;
           if (Array.isArray(remote.marketers)) state.marketers = remote.marketers;
-          var mergedOrders = Array.isArray(remote.orders) ? remote.orders.slice() : [];
-          var seenIds = {};
-          mergedOrders.forEach(function (o) { seenIds[o.id] = true; });
-          if (remoteOrdersObj && typeof remoteOrdersObj === "object") {
-            Object.keys(remoteOrdersObj).forEach(function (k) {
-              var o = remoteOrdersObj[k];
-              if (o && o.id && !seenIds[o.id]) {
-                mergedOrders.unshift(o);
-                seenIds[o.id] = true;
-              }
-            });
-          }
-          mergedOrders.sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
-          state.orders = mergedOrders;
+          if (Array.isArray(remote.orders)) state.orders = remote.orders.slice();
+          changed = true;
+        }
+
+        if (remoteMarketersObj && typeof remoteMarketersObj === "object") {
+          var seenMk = {};
+          state.marketers.forEach(function (m) { seenMk[String(m.code).toUpperCase()] = true; });
+          Object.keys(remoteMarketersObj).forEach(function (k) {
+            var m = remoteMarketersObj[k];
+            if (m && m.code && !seenMk[String(m.code).toUpperCase()]) {
+              state.marketers.unshift(m);
+              seenMk[String(m.code).toUpperCase()] = true;
+              changed = true;
+            }
+          });
+        }
+
+        if (remoteOrdersObj && typeof remoteOrdersObj === "object") {
+          var byId = {};
+          state.orders.forEach(function (o, idx) { byId[o.id] = idx; });
+          Object.keys(remoteOrdersObj).forEach(function (k) {
+            var o = remoteOrdersObj[k];
+            if (!o || !o.id) return;
+            if (byId[o.id] === undefined) {
+              state.orders.unshift(o);
+              byId[o.id] = 0;
+              changed = true;
+            } else {
+              state.orders[byId[o.id]] = o;
+              changed = true;
+            }
+          });
+          state.orders.sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
+        }
+
+        if (changed) {
           saveJson(STORE_KEY, state);
           refreshAllViews();
           if (!silent) showToast("☁️ تمت المزامنة السحابية بنجاح");
@@ -1504,7 +1545,7 @@
       };
 
       state.orders.unshift(order);
-      saveStoreData(true);
+      saveStoreData(false);
       pushSingleOrderToFirebase(order);
 
       cart = {};
@@ -1927,8 +1968,10 @@
       var pin = (document.getElementById("affRegPin").value || "").trim();
       if (!name || !phone || pin.length < 3) return showToast("⚠️ أكمل الاسم والجوال والرمز السري");
       var code = "D" + String(100 + state.marketers.length + Math.floor(Math.random() * 800));
-      state.marketers.unshift({ code: code, name: name, phone: phone, pin: pin, active: true, clicks: 0, paidOut: 0, createdAt: Date.now() });
-      saveStoreData(true);
+      var newMk = { code: code, name: name, phone: phone, pin: pin, active: true, clicks: 0, paidOut: 0, createdAt: Date.now() };
+      state.marketers.unshift(newMk);
+      saveStoreData(false);
+      pushSingleMarketerToFirebase(newMk);
       localStorage.setItem(AFF_SESSION_KEY, code);
       showToast("🎉 تم تفعيل حسابك! كودك: " + code);
       renderAffiliatePortal();
@@ -1953,6 +1996,7 @@
         document.getElementById("adminLockBox").style.display = "none";
         document.getElementById("adminPanelBox").style.display = "block";
         renderAdminPanel();
+        pullFromFirebase(true);
         showToast("🛡️ تم فتح لوحة إدارة الضياء");
       } else {
         showToast("⚠️ الرمز السري غير صحيح");

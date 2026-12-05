@@ -1,4 +1,4 @@
-const CACHE_NAME = "aldhiya-store-pwa-v1796460007";
+const CACHE_NAME = "aldhiya-store-pwa-v1796472769";
 const CORE_ASSETS = [
   "./",
   "./index.html",
