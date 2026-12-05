@@ -1,0 +1,21 @@
+{
+  "name": "متجر الضياء — تسوق وتسويق بالعمولة",
+  "short_name": "متجر الضياء",
+  "description": "متجر الضياء للبيع المباشر ونظام المسوّقين والعمولات الفورية",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#070b14",
+  "theme_color": "#070b14",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
