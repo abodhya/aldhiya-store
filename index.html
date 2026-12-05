@@ -1367,7 +1367,7 @@
             });
           }
           return navigator.serviceWorker
-            .register("/firebase-messaging-sw.js", { scope: "/firebase-cloud-messaging-push-scope" })
+            .register("/firebase-messaging-sw.js?v=2", { scope: "/firebase-cloud-messaging-push-scope", updateViaCache: "none" })
             .then(waitSwActive)
             .then(function (reg) {
               return messaging.getToken({ vapidKey: FCM_VAPID_KEY, serviceWorkerRegistration: reg });

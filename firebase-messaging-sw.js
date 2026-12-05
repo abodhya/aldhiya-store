@@ -1,48 +1,63 @@
-importScripts("https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js");
-importScripts("https://www.gstatic.com/firebasejs/10.12.5/firebase-messaging-compat.js");
-
-firebase.initializeApp({
-  apiKey: "AIzaSyBt8M7KT2SE9ZFebBvIoSoBGo_f7m8Yzy4",
-  authDomain: "aldhiya-store.firebaseapp.com",
-  databaseURL: "https://aldhiya-store-default-rtdb.firebaseio.com",
-  projectId: "aldhiya-store",
-  storageBucket: "aldhiya-store.firebasestorage.app",
-  messagingSenderId: "69687633259",
-  appId: "1:69687633259:web:4966757932d8d4f154582e"
+/* ALDHIYA_NATIVE_PUSH_SW_V2 */
+self.addEventListener("install", function () {
+  self.skipWaiting();
 });
 
-var messaging = firebase.messaging();
+self.addEventListener("activate", function (event) {
+  event.waitUntil(self.clients.claim());
+});
 
-messaging.onBackgroundMessage(function (payload) {
-  if (payload && payload.notification) {
-    return;
+self.addEventListener("push", function (event) {
+  var payload = {};
+  if (event.data) {
+    try {
+      payload = event.data.json();
+    } catch (e) {
+      try {
+        payload = { notification: { title: "✨ متجر الضياء", body: event.data.text() } };
+      } catch (e2) {
+        payload = {};
+      }
+    }
   }
-  var data = (payload && payload.data) || {};
-  var title = data.title || "✨ عرض جديد في متجر الضياء";
+
+  var n = (payload && payload.notification) || {};
+  var d = (payload && payload.data) || {};
+  var fcmLink = payload && payload.fcmOptions && payload.fcmOptions.link;
+
+  var title = n.title || d.title || "✨ عرض جديد في متجر الضياء";
+  var body = n.body || d.body || "تصفّح أحدث العروض والمنتجات الآن";
+  var targetUrl = d.url || fcmLink || "https://aldhiya-store.vercel.app/";
+
   var options = {
-    body: data.body || "تصفّح أحدث العروض والمنتجات الآن",
-    icon: "/icon.svg",
-    badge: "/icon.svg",
+    body: body,
+    icon: n.icon || "/icon.svg",
+    badge: n.badge || "/icon.svg",
     dir: "rtl",
     lang: "ar",
-    data: { url: data.url || "https://aldhiya-store.vercel.app/" }
+    vibrate: [180, 80, 180],
+    data: { url: targetUrl }
   };
-  return self.registration.showNotification(title, options);
+
+  event.waitUntil(self.registration.showNotification(title, options));
 });
 
 self.addEventListener("notificationclick", function (event) {
   event.notification.close();
   var d = (event.notification && event.notification.data) || {};
-  var targetUrl = d.url || (d.FCM_MSG && d.FCM_MSG.notification && d.FCM_MSG.notification.click_action) || "https://aldhiya-store.vercel.app/";
+  var targetUrl = d.url || "https://aldhiya-store.vercel.app/";
+
   event.waitUntil(
-    clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (list) {
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (list) {
       for (var i = 0; i < list.length; i++) {
         var c = list[i];
         if (c.url && c.url.indexOf("aldhiya-store") !== -1 && "focus" in c) {
           return c.focus();
         }
       }
-      if (clients.openWindow) return clients.openWindow(targetUrl);
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
     })
   );
 });
