@@ -887,6 +887,131 @@
       padding-left: 2px;
       margin-top: 8px;
     }
+  
+    /* شريط التثبيت والإشعارات الخفيفة */
+    .lite-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 7px;
+      padding: 8px 10px;
+      margin-bottom: 10px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(251, 191, 36, 0.12));
+      border: 1px solid rgba(251, 191, 36, 0.35);
+      flex-wrap: wrap;
+    }
+    .lite-bar-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      width: 100%;
+    }
+    .lite-pill-btn {
+      flex: 1;
+      min-width: 132px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 10px;
+      border-radius: 11px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 900;
+      cursor: pointer;
+      transition: .18s ease;
+    }
+    .lite-pill-install {
+      background: linear-gradient(135deg, #10b981, #059669);
+      color: #031510;
+      border-color: rgba(16, 185, 129, 0.5);
+    }
+    .lite-pill-notif {
+      background: linear-gradient(135deg, #fbbf24, #d97706);
+      color: #1c1002;
+      border-color: rgba(251, 191, 36, 0.55);
+    }
+    .lite-pill-notif.enabled {
+      background: var(--card-2, rgba(255, 255, 255, 0.06));
+      color: var(--emerald, #10b981);
+      border-color: rgba(16, 185, 129, 0.45);
+    }
+    .lite-cnt-dot {
+      display: none;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: #ef4444;
+      color: #fff;
+      font-size: 10.5px;
+      font-weight: 900;
+      align-items: center;
+      justify-content: center;
+    }
+    .lite-cnt-dot.show { display: inline-flex; }
+    .lite-hint-box {
+      display: none;
+      width: 100%;
+      margin-top: 6px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: rgba(0, 0, 0, 0.32);
+      color: var(--text, #f8fafc);
+      font-size: 11.5px;
+      line-height: 1.55;
+    }
+    .lite-hint-box.show { display: block; }
+    .lite-promo-toast {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      max-width: 440px;
+      margin: 0 auto;
+      z-index: 9800;
+      display: none;
+      padding: 12px 13px;
+      border-radius: 16px;
+      background: #0f172a;
+      border: 1.5px solid #fbbf24;
+      box-shadow: 0 18px 45px rgba(0, 0, 0, 0.65);
+      color: #f8fafc;
+    }
+    .lite-promo-toast.show { display: block; }
+    .lite-inbox-ov {
+      position: fixed;
+      inset: 0;
+      z-index: 9600;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+      background: rgba(2, 6, 23, 0.8);
+      backdrop-filter: blur(6px);
+    }
+    .lite-inbox-ov.open { display: flex; }
+    .lite-inbox-card {
+      width: 100%;
+      max-width: 420px;
+      max-height: 84vh;
+      overflow-y: auto;
+      border-radius: 20px;
+      padding: 16px;
+      background: var(--card, #0f172a);
+      border: 1.5px solid rgba(251, 191, 36, 0.4);
+      color: var(--text, #f8fafc);
+    }
+    .lite-msg-item {
+      padding: 10px 11px;
+      border-radius: 12px;
+      background: var(--card-2, rgba(255, 255, 255, 0.04));
+      border: 1px solid var(--border-soft, rgba(255, 255, 255, 0.09));
+      margin-bottom: 8px;
+    }
   </style>
 </head>
 <body>
@@ -1107,6 +1232,386 @@
     var AFF_SESSION_KEY = "aldhiya_aff_session_v1";
     var CUST_PROFILE_KEY = "aldhiya_cust_profile_v1";
     var THEME_KEY = "aldhiya_theme_v1";
+    // ==================== محرك زر التثبيت والإشعارات الخفيفة (بدون Service Account) ====================
+    var LITE_NOTIF_OPT_KEY = "aldhiya_lite_notif_opt_v1";
+    var LITE_LAST_SEEN_KEY = "aldhiya_lite_last_seen_v1";
+    var liteInstallEvent = null;
+    var liteBroadcastsCache = [];
+    var liteAudioCtx = null;
+    var litePollTimer = null;
+
+    window.addEventListener("beforeinstallprompt", function (e) {
+      e.preventDefault();
+      liteInstallEvent = e;
+      refreshLiteBarState();
+    });
+
+    window.addEventListener("appinstalled", function () {
+      liteInstallEvent = null;
+      refreshLiteBarState();
+      showToast("🎉 تم تثبيت تطبيق متجر الضياء بنجاح");
+    });
+
+    function liteIsStandalone() {
+      return (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true;
+    }
+
+    function liteGetFbBase() {
+      if (typeof getFbBase === "function") {
+        var b = getFbBase();
+        if (b) return b;
+      }
+      return "https://aldhiya-store-default-rtdb.firebaseio.com";
+    }
+
+    function litePlayBeep() {
+      try { if (navigator.vibrate) navigator.vibrate([160, 80, 160]); } catch (e) {}
+      try {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        if (!liteAudioCtx) liteAudioCtx = new AC();
+        if (liteAudioCtx.state === "suspended") liteAudioCtx.resume();
+        var now = liteAudioCtx.currentTime;
+        [784, 1046.5].forEach(function (freq, idx) {
+          var osc = liteAudioCtx.createOscillator();
+          var g = liteAudioCtx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(freq, now + idx * 0.13);
+          g.gain.setValueAtTime(0.001, now + idx * 0.13);
+          g.gain.exponentialRampToValueAtTime(0.22, now + idx * 0.13 + 0.02);
+          g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.13 + 0.2);
+          osc.connect(g);
+          g.connect(liteAudioCtx.destination);
+          osc.start(now + idx * 0.13);
+          osc.stop(now + idx * 0.13 + 0.22);
+        });
+      } catch (e) {}
+    }
+
+    function liteShowSystemNotification(item) {
+      try {
+        if (!("Notification" in window) || Notification.permission !== "granted") return;
+        var title = "✨ " + (item.title || "عرض جديد في متجر الضياء");
+        var body = item.body || "تصفّح أحدث العروض والمنتجات الآن";
+        if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+          navigator.serviceWorker.ready.then(function (reg) {
+            if (reg && reg.showNotification) {
+              reg.showNotification(title, { body: body, icon: "./icon.svg", badge: "./icon.svg", dir: "rtl" });
+            } else {
+              new Notification(title, { body: body, icon: "./icon.svg" });
+            }
+          }).catch(function () { new Notification(title, { body: body }); });
+        } else {
+          new Notification(title, { body: body, icon: "./icon.svg" });
+        }
+      } catch (e) {}
+    }
+
+    function liteShowPromoToast(item) {
+      var box = document.getElementById("litePromoToast");
+      if (!box) return;
+      document.getElementById("litePromoTitle").textContent = item.title || "عرض جديد";
+      document.getElementById("litePromoBody").textContent = item.body || "";
+      box.classList.add("show");
+      litePlayBeep();
+      clearTimeout(box.__t);
+      box.__t = setTimeout(function () { box.classList.remove("show"); }, 9000);
+    }
+
+    function liteGetUnreadCount() {
+      var lastSeen = Number(localStorage.getItem(LITE_LAST_SEEN_KEY) || 0);
+      return liteBroadcastsCache.filter(function (x) { return (Number(x.ts) || 0) > lastSeen; }).length;
+    }
+
+    function liteMarkAllRead() {
+      var maxTs = liteBroadcastsCache.reduce(function (m, x) { return Math.max(m, Number(x.ts) || 0); }, Date.now());
+      localStorage.setItem(LITE_LAST_SEEN_KEY, String(maxTs));
+      refreshLiteBarState();
+    }
+
+    function refreshLiteBarState() {
+      var bar = document.getElementById("liteInstallNotifBar");
+      var instBtn = document.getElementById("liteBarInstallBtn");
+      var notifBtn = document.getElementById("liteBarNotifBtn");
+      var notifTxt = document.getElementById("liteBarNotifTxt");
+      var dot = document.getElementById("liteUnreadDot");
+      if (!bar || !instBtn || !notifBtn) return;
+
+      if (liteIsStandalone()) {
+        instBtn.style.display = "none";
+      } else {
+        instBtn.style.display = "inline-flex";
+        instBtn.textContent = liteInstallEvent ? "📲 تثبيت التطبيق الآن" : "📲 تثبيت التطبيق";
+      }
+
+      var opted = localStorage.getItem(LITE_NOTIF_OPT_KEY) === "1" || (("Notification" in window) && Notification.permission === "granted");
+      if (opted) {
+        notifBtn.classList.add("enabled");
+        if (notifTxt) notifTxt.textContent = "🔔 الإشعارات مفعّلة";
+      } else {
+        notifBtn.classList.remove("enabled");
+        if (notifTxt) notifTxt.textContent = "🔔 فعّل إشعارات العروض";
+      }
+
+      var unread = liteGetUnreadCount();
+      if (dot) {
+        dot.textContent = unread;
+        dot.classList.toggle("show", unread > 0);
+      }
+    }
+
+    function openLiteInboxModal() {
+      var ov = document.getElementById("liteInboxModal");
+      var listEl = document.getElementById("liteInboxList");
+      if (!ov || !listEl) return;
+      if (!liteBroadcastsCache.length) {
+        listEl.innerHTML = '<div style="text-align:center;padding:22px 10px;color:var(--muted);font-size:12.5px;">لا توجد إشعارات جديدة حالياً — ستصلك أحدث العروض هنا فور نشرها ✨</div>';
+      } else {
+        listEl.innerHTML = liteBroadcastsCache.slice(0, 15).map(function (it) {
+          return (
+            '<div class="lite-msg-item">' +
+              '<div style="font-weight:900;font-size:13px;color:var(--gold,#fbbf24);margin-bottom:3px;">📢 ' + esc(it.title || "") + '</div>' +
+              '<div style="font-size:12px;line-height:1.55;color:var(--text,#f8fafc);">' + esc(it.body || "") + '</div>' +
+              '<div style="font-size:10.5px;color:var(--muted,#94a3b8);margin-top:5px;">🕒 ' + esc(it.dateStr || "") + '</div>' +
+            '</div>'
+          );
+        }).join("");
+      }
+      liteMarkAllRead();
+      ov.classList.add("open");
+    }
+
+    function mountLiteInstallNotifBar() {
+      if (document.getElementById("liteInstallNotifBar")) return;
+      var bar = document.createElement("div");
+      bar.className = "lite-bar";
+      bar.id = "liteInstallNotifBar";
+      bar.innerHTML =
+        '<div class="lite-bar-actions">' +
+          '<button type="button" class="lite-pill-btn lite-pill-install" id="liteBarInstallBtn">📲 تثبيت التطبيق</button>' +
+          '<button type="button" class="lite-pill-btn lite-pill-notif" id="liteBarNotifBtn"><span id="liteBarNotifTxt">🔔 فعّل إشعارات العروض</span><span class="lite-cnt-dot" id="liteUnreadDot">0</span></button>' +
+        '</div>' +
+        '<div class="lite-hint-box" id="liteBarHint"></div>';
+
+      var refEl = document.getElementById("activeRefBanner");
+      if (refEl && refEl.parentNode) {
+        refEl.parentNode.insertBefore(bar, refEl.nextSibling);
+      } else {
+        var mainEl = document.querySelector("main") || document.body;
+        mainEl.insertBefore(bar, mainEl.firstChild);
+      }
+
+      var hint = document.getElementById("liteBarHint");
+      document.getElementById("liteBarInstallBtn").addEventListener("click", function () {
+        if (liteInstallEvent) {
+          liteInstallEvent.prompt();
+          liteInstallEvent.userChoice.then(function (ch) {
+            if (ch && ch.outcome === "accepted") {
+              liteInstallEvent = null;
+              refreshLiteBarState();
+            }
+          }).catch(function () {});
+        } else if (hint) {
+          var ua = navigator.userAgent || "";
+          if (/iphone|ipad|ipod/i.test(ua)) {
+            hint.innerHTML = "<b>على الآيفون:</b> اضغط زر المشاركة <b>⬆️</b> أسفل المتصفح، ثم اختر <b>«إضافة إلى الشاشة الرئيسية»</b>.";
+          } else if (/FBAN|FBAV|Instagram|WhatsApp|Snapchat|wv\)/i.test(ua)) {
+            hint.innerHTML = "<b>للتثبيت السريع:</b> اضغط النقاط <b>⋮</b> بالأعلى واختر <b>«الفتح في Chrome»</b> ثم اضغط زر التثبيت.";
+          } else {
+            hint.innerHTML = "<b>للتثبيت في Chrome:</b> اضغط النقاط الثلاث <b>⋮</b> أعلى المتصفح، ثم اختر <b>«الإضافة إلى الشاشة الرئيسية»</b> ثم <b>«تثبيت»</b>.";
+          }
+          hint.classList.toggle("show");
+        }
+      });
+
+      document.getElementById("liteBarNotifBtn").addEventListener("click", function () {
+        var opted = localStorage.getItem(LITE_NOTIF_OPT_KEY) === "1";
+        if (!opted) {
+          localStorage.setItem(LITE_NOTIF_OPT_KEY, "1");
+          litePlayBeep();
+          if ("Notification" in window && Notification.permission === "default") {
+            Notification.requestPermission().then(function (p) {
+              refreshLiteBarState();
+              if (p === "granted") {
+                liteShowSystemNotification({ title: "تم تفعيل إشعارات متجر الضياء ✅", body: "ستصلك أحدث العروض والمنتجات الجديدة أولاً بأول" });
+                showToast("🔔 تم تفعيل إشعارات العروض بنجاح");
+              } else {
+                showToast("🔔 تم تفعيل الإشعارات الخفيفة داخل المتجر");
+              }
+            }).catch(function () {
+              refreshLiteBarState();
+              showToast("🔔 تم تفعيل الإشعارات الخفيفة داخل المتجر");
+            });
+          } else {
+            refreshLiteBarState();
+            showToast("🔔 تم تفعيل الإشعارات الخفيفة داخل المتجر");
+          }
+        } else {
+          openLiteInboxModal();
+        }
+      });
+
+      var cToast = document.getElementById("litePromoCloseBtn");
+      if (cToast) cToast.addEventListener("click", function () {
+        document.getElementById("litePromoToast").classList.remove("show");
+      });
+      var cInbox = document.getElementById("liteInboxCloseBtn");
+      if (cInbox) cInbox.addEventListener("click", function () {
+        document.getElementById("liteInboxModal").classList.remove("open");
+      });
+
+      refreshLiteBarState();
+    }
+
+    function pullLiteBroadcasts(announceNew) {
+      var base = liteGetFbBase();
+      if (!base) return Promise.resolve([]);
+      return fetch(base + "/aldhiya_broadcasts_v1.json?_t=" + Date.now())
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (obj) {
+          var list = [];
+          if (obj && typeof obj === "object") {
+            Object.keys(obj).forEach(function (k) {
+              var it = obj[k];
+              if (it && it.title) list.push(it);
+            });
+          }
+          list.sort(function (a, b) { return (Number(b.ts) || 0) - (Number(a.ts) || 0); });
+          liteBroadcastsCache = list;
+
+          var lastSeen = Number(localStorage.getItem(LITE_LAST_SEEN_KEY) || 0);
+          var newest = list[0];
+          if (announceNew && newest && (Number(newest.ts) || 0) > lastSeen) {
+            liteShowPromoToast(newest);
+            if (localStorage.getItem(LITE_NOTIF_OPT_KEY) === "1") {
+              liteShowSystemNotification(newest);
+            }
+            localStorage.setItem(LITE_LAST_SEEN_KEY, String(newest.ts));
+          }
+          refreshLiteBarState();
+          renderAdminBroadcastHistory();
+          return list;
+        })
+        .catch(function () { return liteBroadcastsCache; });
+    }
+
+    function publishLiteBroadcast(title, body) {
+      var base = liteGetFbBase();
+      var now = Date.now();
+      var id = "bc_" + now;
+      var item = {
+        id: id,
+        title: title,
+        body: body,
+        ts: now,
+        dateStr: new Date(now).toLocaleDateString("ar-YE") + " • " + new Date(now).toLocaleTimeString("ar-YE", { hour: "2-digit", minute: "2-digit" })
+      };
+      return fetch(base + "/aldhiya_broadcasts_v1/" + encodeURIComponent(id) + ".json", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(item)
+      }).then(function (r) {
+        if (!r.ok) throw new Error("fail");
+        localStorage.setItem(LITE_LAST_SEEN_KEY, String(now));
+        return pullLiteBroadcasts(false);
+      });
+    }
+
+    function deleteLiteBroadcast(id) {
+      var base = liteGetFbBase();
+      return fetch(base + "/aldhiya_broadcasts_v1/" + encodeURIComponent(id) + ".json", {
+        method: "DELETE"
+      }).then(function () { return pullLiteBroadcasts(false); });
+    }
+
+    function renderAdminBroadcastHistory() {
+      var host = document.getElementById("adminBroadcastList");
+      if (!host) return;
+      if (!liteBroadcastsCache.length) {
+        host.innerHTML = '<div style="text-align:center;padding:10px;color:var(--muted);font-size:12px;">لم تُرسل أي إشعارات بعد</div>';
+        return;
+      }
+      host.innerHTML = liteBroadcastsCache.slice(0, 8).map(function (it) {
+        return (
+          '<div class="lite-msg-item" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">' +
+            '<div style="min-width:0;flex:1;">' +
+              '<div style="font-weight:900;font-size:12px;color:var(--gold,#fbbf24);">' + esc(it.title) + '</div>' +
+              '<div style="font-size:11.5px;color:var(--muted);margin-top:2px;">' + esc(it.body) + '</div>' +
+              '<div style="font-size:10px;color:var(--muted);margin-top:2px;">' + esc(it.dateStr || "") + '</div>' +
+            '</div>' +
+            '<button type="button" class="btn btn-sm btn-danger" data-delbc="' + esc(it.id) + '">🗑️</button>' +
+          '</div>'
+        );
+      }).join("");
+
+      host.querySelectorAll("[data-delbc]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          var id = this.getAttribute("data-delbc");
+          deleteLiteBroadcast(id).then(function () { showToast("🗑️ تم حذف الإشعار"); });
+        });
+      });
+    }
+
+    function mountLiteBroadcastCard() {
+      var lockBtn = document.getElementById("lockAdminBtn");
+      if (!lockBtn) return;
+      var parentCard = lockBtn.closest(".card");
+      var host = parentCard ? parentCard.parentNode : null;
+      if (!host || document.getElementById("adminLiteBroadcastCard")) return;
+
+      var card = document.createElement("div");
+      card.className = "card";
+      card.id = "adminLiteBroadcastCard";
+      card.innerHTML =
+        '<div class="card-hdr"><span>📢 إرسال إشعار خفيف للعملاء (بدون Service Account)</span></div>' +
+        '<p style="margin:0 0 9px 0;font-size:12px;color:var(--muted);line-height:1.5;">اكتب أي عرض أو منتج جديد وأرسله؛ يظهر فوراً كتنبيه بصوت للعملاء داخل التطبيق وفور فتحه لبقية المستخدمين.</p>' +
+        '<label class="field-lbl">عنوان الإشعار / العرض</label>' +
+        '<input type="text" class="input" id="bcTitleInput" placeholder="مثال: 🔥 وصول تشكيلة جديدة وخصم 20% اليوم">' +
+        '<label class="field-lbl">تفاصيل العرض</label>' +
+        '<input type="text" class="input" id="bcBodyInput" placeholder="مثال: اطلب الآن من متجر الضياء والدفع عند الاستلام">' +
+        '<div class="row-2" style="margin-top:9px;margin-bottom:10px;">' +
+          '<button type="button" class="btn btn-gold btn-sm" id="sendBcBtn">📢 إرسال لكل العملاء</button>' +
+          '<button type="button" class="btn btn-outline btn-sm" id="testBcBtn">🧪 تجربة على جوالي</button>' +
+        '</div>' +
+        '<div id="adminBroadcastList"></div>';
+
+      host.appendChild(card);
+
+      document.getElementById("sendBcBtn").addEventListener("click", function () {
+        var t = (document.getElementById("bcTitleInput").value || "").trim();
+        var b = (document.getElementById("bcBodyInput").value || "").trim();
+        if (!t) return showToast("⚠️ اكتب عنوان الإشعار أولاً");
+        publishLiteBroadcast(t, b || "تصفّح العرض الجديد الآن داخل متجر الضياء").then(function () {
+          document.getElementById("bcTitleInput").value = "";
+          document.getElementById("bcBodyInput").value = "";
+          showToast("✅ تم نشر الإشعار بنجاح لجميع العملاء");
+        }).catch(function () {
+          showToast("❌ تعذّر الإرسال، تأكد من اتصال الإنترنت");
+        });
+      });
+
+      document.getElementById("testBcBtn").addEventListener("click", function () {
+        var sample = {
+          title: (document.getElementById("bcTitleInput").value || "").trim() || "🔥 تجربة إشعار متجر الضياء",
+          body: (document.getElementById("bcBodyInput").value || "").trim() || "هكذا سيظهر إشعار العروض الجديدة لعملائك داخل المتجر"
+        };
+        liteShowPromoToast(sample);
+        liteShowSystemNotification(sample);
+      });
+
+      pullLiteBroadcasts(false);
+    }
+
+    function initLiteInstallAndNotif() {
+      mountLiteInstallNotifBar();
+      pullLiteBroadcasts(true);
+      if (!litePollTimer) {
+        litePollTimer = setInterval(function () {
+          if (document.visibilityState === "visible") pullLiteBroadcasts(true);
+        }, 30000);
+      }
+    }
+    setTimeout(initLiteInstallAndNotif, 450);
     // ==================== محرك التثبيت الذكي وقاعدة بيانات العملاء (CRM) ====================
     var SMART_REG_KEY = "aldhiya_cust_registered_v1";
     var SMART_DISMISS_KEY = "aldhiya_smart_dismiss_s1";
@@ -3190,6 +3695,7 @@
           document.getElementById("adminPanelBox").style.display = "none";
           document.getElementById("adminLockBox").style.display = "block";
         });
+        mountLiteBroadcastCard();
         mountAdminCustomersCard();
         bindAdminPaymentCard();
         document.getElementById("enableNotifTestBtn").addEventListener("click", function () {
@@ -3708,6 +4214,29 @@
         <div id="smartCouponInfo" style="font-size:12px;color:var(--text);margin-bottom:8px;"></div>
         <button type="button" class="btn btn-gold btn-full btn-sm" id="smartCopyCouponGoBtn">🛍️ ابدأ التسوق الآن</button>
       </div>
+    </div>
+  </div>
+
+  <!-- إشعار منبثق خفيف عند وصول عرض أو منتج جديد -->
+  <div class="lite-promo-toast" id="litePromoToast" role="status">
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
+      <div style="min-width:0;flex:1;">
+        <div style="font-size:11px;font-weight:900;color:#fbbf24;margin-bottom:2px;">🔔 إشعار جديد من متجر الضياء</div>
+        <div id="litePromoTitle" style="font-size:13.5px;font-weight:900;margin-bottom:3px;"></div>
+        <div id="litePromoBody" style="font-size:12px;color:#cbd5e1;line-height:1.5;"></div>
+      </div>
+      <button type="button" class="btn btn-sm btn-outline" id="litePromoCloseBtn" style="flex-shrink:0;">✕</button>
+    </div>
+  </div>
+
+  <!-- نافذة صندوق العروض والإشعارات -->
+  <div class="lite-inbox-ov" id="liteInboxModal" role="dialog" aria-modal="true">
+    <div class="lite-inbox-card">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">
+        <div style="font-size:15px;font-weight:900;color:var(--gold, #fbbf24);">🔔 آخر عروض وإشعارات المتجر</div>
+        <button type="button" class="btn btn-sm btn-outline" id="liteInboxCloseBtn">إغلاق ✕</button>
+      </div>
+      <div id="liteInboxList"></div>
     </div>
   </div>
 </body>
