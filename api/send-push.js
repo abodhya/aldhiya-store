@@ -90,8 +90,8 @@ async function sendSingleFcm(projectId, accessToken, token, title, body, targetU
           notification: {
             title: title,
             body: body,
-            icon: DEFAULT_URL + "icon.svg",
-            badge: DEFAULT_URL + "icon.svg",
+            icon: DEFAULT_URL + "icon-512.png?v3",
+            badge: DEFAULT_URL + "icon-512.png?v3",
             dir: "rtl",
             lang: "ar"
           },

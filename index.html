@@ -8,7 +8,6 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>متجر الضياء | تسوق مباشر وتسويق بالعمولة</title>
   <link rel="manifest" href="./manifest.json">
-  <link rel="icon" type="image/svg+xml" href="./icon.svg">
   <style>
     :root {
       --bg: #070b14;
@@ -1013,6 +1012,9 @@
       margin-bottom: 8px;
     }
   </style>
+  <link rel="icon" type="image/png" href="/icon-512.png?v3">
+  <link rel="apple-touch-icon" sizes="512x512" href="/icon-512.png?v3">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg?v3">
 </head>
 <body>
 
@@ -1596,13 +1598,13 @@
         if (navigator.serviceWorker && navigator.serviceWorker.ready) {
           navigator.serviceWorker.ready.then(function (reg) {
             if (reg && reg.showNotification) {
-              reg.showNotification(title, { body: body, icon: "./icon.svg", badge: "./icon.svg", dir: "rtl" });
+              reg.showNotification(title, { body: body, icon: "./icon.svg?v3", badge: "./icon.svg?v3", dir: "rtl" });
             } else {
-              new Notification(title, { body: body, icon: "./icon.svg" });
+              new Notification(title, { body: body, icon: "./icon.svg?v3" });
             }
           }).catch(function () { new Notification(title, { body: body }); });
         } else {
-          new Notification(title, { body: body, icon: "./icon.svg" });
+          new Notification(title, { body: body, icon: "./icon.svg?v3" });
         }
       } catch (e) {}
     }
@@ -4351,13 +4353,13 @@
         if (navigator.serviceWorker && navigator.serviceWorker.ready) {
           navigator.serviceWorker.ready.then(function (reg) {
             if (reg && reg.showNotification) {
-              reg.showNotification(title, { body: body, icon: "./icon.svg", badge: "./icon.svg", dir: "rtl" });
+              reg.showNotification(title, { body: body, icon: "./icon.svg?v3", badge: "./icon.svg?v3", dir: "rtl" });
             } else {
-              new Notification(title, { body: body, icon: "./icon.svg" });
+              new Notification(title, { body: body, icon: "./icon.svg?v3" });
             }
           }).catch(function () { new Notification(title, { body: body }); });
         } else {
-          new Notification(title, { body: body, icon: "./icon.svg" });
+          new Notification(title, { body: body, icon: "./icon.svg?v3" });
         }
       } catch (e) {}
     }

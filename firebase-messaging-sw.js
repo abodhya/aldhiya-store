@@ -31,8 +31,8 @@ self.addEventListener("push", function (event) {
 
   var options = {
     body: body,
-    icon: n.icon || "/icon.svg",
-    badge: n.badge || "/icon.svg",
+    icon: n.icon || "/icon-512.png?v3",
+    badge: n.badge || "/icon-512.png?v3",
     dir: "rtl",
     lang: "ar",
     vibrate: [180, 80, 180],
